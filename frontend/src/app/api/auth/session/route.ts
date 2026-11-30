@@ -26,7 +26,7 @@ export async function GET(request: Request) {
           role: session.role,
           name:
             (session.user.user_metadata?.org_name as string | undefined) ||
-            (session.isSuperAdmin ? "TravLume Super Admin" : undefined),
+            (session.isSuperAdmin ? "Lume Connect Super Admin" : undefined),
         },
       },
       { status: 200 }

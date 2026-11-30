@@ -218,7 +218,7 @@ export async function POST(request: Request) {
 
     if (isSuperAdminAccount) {
       const adminDisplayName =
-        existingOrg?.name || credRow?.name || "TravLume Super Admin";
+        existingOrg?.name || credRow?.name || "Lume Connect Super Admin";
 
       // 1. Check seeded Super Admin password ("admin123" or SHA-256 hash)
       const isSeededAdminPassword =

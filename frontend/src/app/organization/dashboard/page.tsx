@@ -1,210 +1,453 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { getCurrentUser, logoutUser } from "@/lib/supabase/service";
-import { AuthUser } from "@/lib/supabase/types";
-import { TravlumeBrand } from "@/components/TravlumeBrand";
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { getCurrentUser, getVerifiedSession } from "@/lib/supabase/service";
+import { useWorkspacePresence } from "@/lib/supabase/presence";
+import {
+  AuthUser,
+  PresenceStatus,
+  WorkspaceNavId,
+} from "@/lib/supabase/types";
+import {
+  PRESENCE_STATUS_CONFIG,
+  PresenceBadge,
+} from "@/components/PresenceBadge";
 import {
   Activity,
+  Bell,
   Building2,
+  Calendar,
   CheckCircle2,
+  CheckSquare,
+  FolderOpen,
   KeyRound,
-  LogOut,
   Mail,
+  MessageSquare,
+  Radio,
+  Settings,
   Shield,
   ShieldCheck,
+  Users,
+  Video,
 } from "lucide-react";
 
-export default function OrganizationDashboardPage() {
-  const router = useRouter();
+const SECTION_META: Record<
+  WorkspaceNavId,
+  {
+    title: string;
+    subtitle: string;
+    badge: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }
+> = {
+  activity: {
+    title: "Workspace Activity",
+    subtitle:
+      "Live organization overview, teammate availability, and tenant security status.",
+    badge: "Activity Feed",
+    icon: Bell,
+  },
+  chat: {
+    title: "Team & Direct Chat",
+    subtitle:
+      "Real-time messaging channels and 1-on-1 conversations with live presence indicators.",
+    badge: "Chat Workspace",
+    icon: MessageSquare,
+  },
+  meet: {
+    title: "Video Meetings",
+    subtitle:
+      "Launch instant Jitsi meetings and see which teammates are currently In a Meeting.",
+    badge: "Meet Now",
+    icon: Video,
+  },
+  calendar: {
+    title: "Organization Calendar",
+    subtitle:
+      "Shared team schedules, upcoming syncs, and availability coordination.",
+    badge: "Schedule",
+    icon: Calendar,
+  },
+  tasks: {
+    title: "Kanban Task Board",
+    subtitle:
+      "Track team deliverables across Not Started, To Do, In Progress, In Review, and Completed.",
+    badge: "Tasks",
+    icon: CheckSquare,
+  },
+  files: {
+    title: "Shared Files Hub",
+    subtitle:
+      "Centralized document storage isolated to your organization tenant.",
+    badge: "Files",
+    icon: FolderOpen,
+  },
+  settings: {
+    title: "Organization Settings",
+    subtitle:
+      "Workspace profile, member directory, RBAC policies, and tenant configuration.",
+    badge: "Settings",
+    icon: Settings,
+  },
+};
+
+const QUICK_STATUSES: PresenceStatus[] = [
+  "available",
+  "busy",
+  "in_meeting",
+  "offline",
+];
+
+function isValidNavId(val: string | null): val is WorkspaceNavId {
+  return (
+    val === "activity" ||
+    val === "chat" ||
+    val === "meet" ||
+    val === "calendar" ||
+    val === "tasks" ||
+    val === "files" ||
+    val === "settings"
+  );
+}
+
+function DashboardContent() {
+  const searchParams = useSearchParams();
+  const viewParam = searchParams.get("view");
+  const activeView: WorkspaceNavId = isValidNavId(viewParam)
+    ? viewParam
+    : "activity";
+
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const {
+    members,
+    currentStatus,
+    setPresenceStatus,
+    isConnected,
+    isOnlineNetwork,
+    activeTabCount,
+    orgId,
+  } = useWorkspacePresence();
 
   useEffect(() => {
-    async function verifySession() {
-      const user = await getCurrentUser();
-      if (!user) {
-        router.replace("/superadmin/login");
-        return;
+    let active = true;
+    async function loadUser() {
+      const [verified, localUser] = await Promise.all([
+        getVerifiedSession(),
+        getCurrentUser(),
+      ]);
+      if (active) {
+        setCurrentUser(verified.user ?? localUser);
       }
-      setCurrentUser(user);
     }
+    void loadUser();
+    return () => {
+      active = false;
+    };
+  }, []);
 
-    verifySession();
-  }, [router]);
+  const section = SECTION_META[activeView];
+  const SectionIcon = section.icon;
 
-  const handleLogout = async () => {
-    await logoutUser();
-    router.push("/superadmin/login");
-    router.refresh();
-  };
+  const statusCounts = QUICK_STATUSES.reduce<Record<PresenceStatus, number>>(
+    (acc, status) => {
+      acc[status] = members.filter((m) => m.status === status).length;
+      return acc;
+    },
+    { available: 0, busy: 0, in_meeting: 0, offline: 0 }
+  );
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900 font-sans">
-      {/* Enterprise Organization Header */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs">
-        <div className="h-[2px] bg-gradient-to-r from-[#242D53] via-[#D2B68D] to-[#242D53]" />
+    <div className="space-y-6">
+      {/* Welcome Hero Banner */}
+      <div className="bg-[#243354] border border-[#243354] text-[#F8FAFC] dark:bg-[#D9B68F] dark:border-[#C59B6D] dark:text-[#0F172A] rounded-2xl p-6 sm:p-8 relative overflow-hidden shadow-lg shadow-[#0F172A]/15">
+        <div className="absolute top-0 right-0 -mr-16 -mt-16 w-72 h-72 rounded-full bg-[#D9B68F]/15 dark:bg-[#243354]/10 blur-3xl pointer-events-none" />
 
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between h-18">
-            {/* Brand */}
-            <div className="flex items-center gap-4">
-              <TravlumeBrand />
-
-              <div className="hidden md:flex items-center gap-2 pl-4 border-l border-slate-200">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  Organization Portal
-                </span>
-              </div>
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+          <div className="max-w-2xl space-y-2">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-white/10 text-[#F8FAFC] border border-white/15 dark:bg-[#243354]/10 dark:text-[#243354] dark:border-[#243354]/20">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#D9B68F] dark:text-[#243354]" />
+              <span>RBAC Verified &bull; {section.badge}</span>
             </div>
-
-            {/* Profile & Sign Out */}
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
-                <div className="w-6 h-6 rounded-lg bg-[#242D53] text-[#D2B68D] flex items-center justify-center font-bold text-xs">
-                  {currentUser?.name?.charAt(0) || "O"}
-                </div>
-                <div className="flex flex-col text-left">
-                  <span className="font-semibold text-slate-900 max-w-[150px] truncate leading-tight">
-                    {currentUser?.name || "Organization"}
-                  </span>
-                  <span className="text-[10px] text-slate-500 leading-tight">
-                    Role: {currentUser?.role || "organization"}
-                  </span>
-                </div>
-              </div>
-
-              <button
-                onClick={handleLogout}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-red-700 hover:bg-red-50 border border-slate-200 hover:border-red-200 transition-all cursor-pointer"
-                title="Sign Out"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Sign Out</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
-        {/* Welcome Hero Banner */}
-        <div className="bg-gradient-to-r from-[#242D53] to-[#1B2240] rounded-2xl p-8 sm:p-10 text-white relative overflow-hidden shadow-lg shadow-[#242D53]/10">
-          <div className="absolute top-0 right-0 -mr-16 -mt-16 w-80 h-80 rounded-full bg-[#D2B68D]/15 blur-3xl pointer-events-none" />
-
-          <div className="relative z-10 max-w-2xl space-y-3">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-[#D2B68D]/20 text-[#D2B68D] border border-[#D2B68D]/30">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>RBAC Verified: Organization Access</span>
-            </div>
-            <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight">
-              Welcome, {currentUser?.name || "Organization"}!
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+              {activeView === "activity"
+                ? `Welcome, ${currentUser?.name || "Organization"}!`
+                : section.title}
             </h1>
-            <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-              You are signed in to your dedicated organization workspace. Your tenant profile is provisioned and managed by the Super Admin in Supabase.
+            <p className="text-sm text-[#CBD5E1] dark:text-[#243354]/85 leading-relaxed">
+              {section.subtitle}
             </p>
+          </div>
+
+          <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end gap-2 flex-shrink-0">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/15 border border-white/20 text-[#F8FAFC] dark:bg-[#243354]/10 dark:border-[#243354]/20 dark:text-[#243354] text-xs font-semibold">
+              <Radio
+                className={`w-3.5 h-3.5 ${isConnected ? "text-[#22C55E] dark:text-[#15803D]" : "text-[#CBD5E1] dark:text-[#243354]"
+                  }`}
+              />
+              <span>
+                {isOnlineNetwork
+                  ? isConnected
+                    ? `Supabase Realtime (${activeTabCount} ${activeTabCount === 1 ? "tab" : "tabs"
+                    })`
+                    : `Local Sync (${activeTabCount} ${activeTabCount === 1 ? "tab" : "tabs"
+                    })`
+                  : "Network Offline"}
+              </span>
+            </div>
+            <PresenceBadge status={currentStatus} variant="pill" />
           </div>
         </div>
+      </div>
 
-        {/* Status Metrics Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                Tenant Status
-              </span>
-              <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                <Activity className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="text-xl font-extrabold text-[#242D53]">Active &bull; Verified</div>
-            <p className="text-xs text-slate-400 mt-1">
-              Provisioned by Super Admin with full tenant privileges
-            </p>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                Assigned RBAC Role
-              </span>
-              <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
-                <KeyRound className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="text-xl font-extrabold text-[#242D53]">Organization</div>
-            <p className="text-xs text-slate-400 mt-1">
-              Access restricted to organization workspace (RBAC enforced)
-            </p>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                Database Isolation
-              </span>
-              <div className="w-8 h-8 rounded-lg bg-[#D2B68D]/20 text-[#242D53] flex items-center justify-center">
-                <Shield className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="text-xl font-extrabold text-[#242D53]">Supabase RLS Active</div>
-            <p className="text-xs text-slate-400 mt-1">
-              Data encrypted and isolated in PostgreSQL backend
-            </p>
-          </div>
-        </div>
-
-        {/* Organization Account Details Card */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-6 border-b border-slate-100 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#242D53]/10 text-[#242D53] flex items-center justify-center">
-              <Building2 className="w-5 h-5" />
+      {/* Live Teammates Presence Strip & Directory */}
+      <section className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] shadow-2xs overflow-hidden">
+        <div className="p-6 border-b border-[var(--border-subtle)] flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center flex-shrink-0">
+              <Users className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-[#242D53]">
-                Organization Account Profile
+              <h2 className="text-base font-bold text-[var(--text-primary)]">
+                Live Teammates Presence
               </h2>
-              <p className="text-xs text-slate-500">
-                Credentials and contact information provisioned in Supabase
+              <p className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
+                Scoped to organization channel{" "}
+                <code className="font-mono text-[11px]">
+                  presence:org:{orgId || "pending"}
+                </code>
               </p>
             </div>
           </div>
 
-          <div className="p-6 divide-y divide-slate-100">
-            <div className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-              <span className="text-xs font-semibold text-slate-500">Organization Name</span>
-              <span className="text-sm font-bold text-slate-900">
-                {currentUser?.name || "Acme Corporation"}
-              </span>
-            </div>
-
-            <div className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-              <span className="text-xs font-semibold text-slate-500">Primary Contact Email</span>
-              <span className="text-sm font-medium text-slate-900 flex items-center gap-1.5">
-                <Mail className="w-3.5 h-3.5 text-slate-400" />
-                {currentUser?.email || "contact@acme.com"}
-              </span>
-            </div>
-
-            <div className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-              <span className="text-xs font-semibold text-slate-500">Tenant Account ID</span>
-              <span className="text-xs font-mono bg-slate-50 px-2 py-1 rounded text-slate-600 border border-slate-200">
-                {currentUser?.id || "org-tenant-id"}
-              </span>
-            </div>
-
-            <div className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-              <span className="text-xs font-semibold text-slate-500">Security Clearance</span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                Authenticated Organization Member
-              </span>
-            </div>
+          {/* Quick Status Switcher Pills */}
+          <div className="flex flex-wrap items-center gap-2">
+            {QUICK_STATUSES.map((st) => {
+              const isSelected = currentStatus === st;
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => void setPresenceStatus(st)}
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer flex items-center gap-1.5 ${isSelected
+                      ? "border-[#243354] bg-[#F5EBE0] text-[#243354] dark:border-[#D9B68F] dark:bg-[#243354] dark:text-[#D9B68F]"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[#475569] hover:border-[#C59B6D] dark:text-[#CBD5E1] dark:hover:border-[#D9B68F]"
+                    }`}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full"
+                    style={{
+                      backgroundColor: PRESENCE_STATUS_CONFIG[st].colorHex,
+                    }}
+                  />
+                  <span>{PRESENCE_STATUS_CONFIG[st].label}</span>
+                  <span className="text-[10px] opacity-75">
+                    ({statusCounts[st]})
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
-      </main>
+
+        <div className="p-6">
+          {members.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {members.map((member) => {
+                const initial = member.name.charAt(0).toUpperCase();
+                return (
+                  <div
+                    key={member.userId}
+                    className="p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="relative flex-shrink-0">
+                        <div className="w-10 h-10 rounded-xl bg-[#243354] text-[#D9B68F] font-bold text-sm flex items-center justify-center">
+                          {initial}
+                        </div>
+                        <PresenceBadge
+                          status={member.status}
+                          variant="dot"
+                          className="absolute -bottom-0.5 -right-0.5"
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-bold text-[var(--text-primary)] truncate">
+                            {member.name}
+                          </span>
+                          {member.isCurrentUser && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F]">
+                              You
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-[#64748B] dark:text-[#CBD5E1] truncate">
+                          {member.email}
+                        </div>
+                      </div>
+                    </div>
+
+                    <PresenceBadge
+                      status={member.status}
+                      variant="pill"
+                      size="sm"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="text-xs text-[#64748B] dark:text-[#CBD5E1] py-4">
+              Synchronizing live presence for your organization...
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Active Workspace Section Preview (when switching left rail tabs) */}
+      {activeView !== "activity" && (
+        <section className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] p-6 shadow-2xs flex items-start gap-4">
+          <div className="w-10 h-10 rounded-xl bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center flex-shrink-0">
+            <SectionIcon className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-[var(--text-primary)]">
+              {section.title}
+            </h2>
+            <p className="text-xs text-[#64748B] dark:text-[#CBD5E1] mt-1">
+              {section.subtitle} Navigation shell and live presence tracking are
+              active for this workspace route.
+            </p>
+          </div>
+        </section>
+      )}
+
+      {/* Status Metrics Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] p-6 shadow-2xs">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-bold text-[#64748B] dark:text-[#CBD5E1] uppercase tracking-wider">
+              Tenant Status
+            </span>
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400 flex items-center justify-center">
+              <Activity className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="text-xl font-extrabold text-[var(--text-primary)]">
+            Active &bull; Verified
+          </div>
+          <p className="text-xs text-[#64748B] dark:text-[#CBD5E1] mt-1">
+            Provisioned by Super Admin with full tenant privileges
+          </p>
+        </div>
+
+        <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] p-6 shadow-2xs">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-bold text-[#64748B] dark:text-[#CBD5E1] uppercase tracking-wider">
+              Assigned RBAC Role
+            </span>
+            <div className="w-8 h-8 rounded-lg bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center">
+              <KeyRound className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="text-xl font-extrabold text-[var(--text-primary)] capitalize">
+            {currentUser?.role || "Organization"}
+          </div>
+          <p className="text-xs text-[#64748B] dark:text-[#CBD5E1] mt-1">
+            Access restricted to organization workspace (RBAC enforced)
+          </p>
+        </div>
+
+        <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] p-6 shadow-2xs">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-bold text-[#64748B] dark:text-[#CBD5E1] uppercase tracking-wider">
+              Database Isolation
+            </span>
+            <div className="w-8 h-8 rounded-lg bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center">
+              <Shield className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="text-xl font-extrabold text-[var(--text-primary)]">
+            Supabase RLS Active
+          </div>
+          <p className="text-xs text-[#64748B] dark:text-[#CBD5E1] mt-1">
+            Presence &amp; tenant data isolated in PostgreSQL backend
+          </p>
+        </div>
+      </div>
+
+      {/* Organization Account Details Card */}
+      <div className="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] shadow-2xs overflow-hidden">
+        <div className="p-6 border-b border-[var(--border-subtle)] flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center">
+            <Building2 className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-[var(--text-primary)]">
+              Organization Account Profile
+            </h2>
+            <p className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
+              Credentials and contact information provisioned in Supabase
+            </p>
+          </div>
+        </div>
+
+        <div className="p-6 divide-y divide-[var(--border-subtle)]">
+          <div className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+            <span className="text-xs font-semibold text-[#64748B] dark:text-[#CBD5E1]">
+              Organization Name
+            </span>
+            <span className="text-sm font-bold text-[var(--text-primary)]">
+              {currentUser?.name || "Acme Corporation"}
+            </span>
+          </div>
+
+          <div className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+            <span className="text-xs font-semibold text-[#64748B] dark:text-[#CBD5E1]">
+              Primary Contact Email
+            </span>
+            <span className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+              <Mail className="w-3.5 h-3.5 text-[#64748B] dark:text-[#CBD5E1]" />
+              {currentUser?.email || "contact@acme.com"}
+            </span>
+          </div>
+
+          <div className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+            <span className="text-xs font-semibold text-[#64748B] dark:text-[#CBD5E1]">
+              Tenant Account ID
+            </span>
+            <span className="text-xs font-mono bg-[var(--bg-canvas)] px-2 py-1 rounded text-[#475569] dark:text-[#CBD5E1] border border-[var(--border-subtle)]">
+              {currentUser?.id || "org-tenant-id"}
+            </span>
+          </div>
+
+          <div className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+            <span className="text-xs font-semibold text-[#64748B] dark:text-[#CBD5E1]">
+              Security Clearance
+            </span>
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/70">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              Authenticated Organization Member
+            </span>
+          </div>
+        </div>
+      </div>
     </div>
+  );
+}
+
+export default function OrganizationDashboardPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="p-6 text-xs text-slate-500 dark:text-slate-400">
+          Loading organization workspace...
+        </div>
+      }
+    >
+      <DashboardContent />
+    </Suspense>
   );
 }

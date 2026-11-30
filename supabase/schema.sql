@@ -95,3 +95,114 @@ INSERT INTO public.login_credentials (email, password, role, name)
 VALUES ('admin@lumeconnect.com', 'admin123', 'super_admin', 'TravLume Super Admin')
 ON CONFLICT (email) DO UPDATE
 SET password = EXCLUDED.password, last_login = now();
+
+-- =========================================================
+-- 5. Story 1.2: Workspace Live Presence Tracking & RLS
+-- =========================================================
+CREATE TABLE IF NOT EXISTS public.user_presence (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    display_name TEXT,
+    role TEXT NOT NULL DEFAULT 'member',
+    presence_status TEXT NOT NULL DEFAULT 'available'
+        CHECK (presence_status IN ('available', 'busy', 'in_meeting', 'offline')),
+    last_seen_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    UNIQUE (organization_id, user_id)
+);
+
+-- Ensure presence columns exist when upgrading existing user_presence tables
+ALTER TABLE public.user_presence
+    ADD COLUMN IF NOT EXISTS presence_status TEXT NOT NULL DEFAULT 'available';
+ALTER TABLE public.user_presence
+    ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now());
+
+-- Helper to resolve the authenticated caller's organization_id without recursive RLS
+CREATE OR REPLACE FUNCTION public.current_user_organization_id()
+RETURNS UUID
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT COALESCE(
+        (
+            SELECT up.organization_id
+            FROM public.user_presence up
+            WHERE up.user_id = auth.uid()
+            ORDER BY up.last_seen_at DESC
+            LIMIT 1
+        ),
+        (
+            SELECT o.id
+            FROM public.organizations o
+            WHERE o.user_id = auth.uid()
+               OR lower(o.email) = lower(auth.jwt() ->> 'email')
+            LIMIT 1
+        ),
+        NULLIF(auth.jwt() -> 'user_metadata' ->> 'organization_id', '')::UUID
+    );
+$$;
+
+ALTER TABLE public.user_presence ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Org members can view same-org presence" ON public.user_presence;
+DROP POLICY IF EXISTS "Users can insert own org presence" ON public.user_presence;
+DROP POLICY IF EXISTS "Users can update own presence" ON public.user_presence;
+
+-- Strict tenant isolation: Org A can never see Org B
+CREATE POLICY "Org members can view same-org presence"
+ON public.user_presence
+FOR SELECT
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+);
+
+-- Users can register only their own presence row within their verified organization
+CREATE POLICY "Users can insert own org presence"
+ON public.user_presence
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    user_id = auth.uid()
+    AND organization_id = public.current_user_organization_id()
+);
+
+-- Users can only update their own presence_status and last_seen_at
+CREATE POLICY "Users can update own presence"
+ON public.user_presence
+FOR UPDATE
+TO authenticated
+USING (
+    user_id = auth.uid()
+    AND organization_id = public.current_user_organization_id()
+)
+WITH CHECK (
+    user_id = auth.uid()
+    AND organization_id = public.current_user_organization_id()
+);
+
+REVOKE ALL ON public.user_presence FROM anon;
+REVOKE ALL ON public.user_presence FROM authenticated;
+GRANT SELECT, INSERT ON public.user_presence TO authenticated;
+GRANT UPDATE (presence_status, last_seen_at) ON public.user_presence TO authenticated;
+
+-- Enable Supabase Realtime postgres_changes on user_presence when publication exists
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+        IF NOT EXISTS (
+            SELECT 1
+            FROM pg_publication_tables
+            WHERE pubname = 'supabase_realtime'
+              AND schemaname = 'public'
+              AND tablename = 'user_presence'
+        ) THEN
+            ALTER PUBLICATION supabase_realtime ADD TABLE public.user_presence;
+        END IF;
+    END IF;
+END
+$$;
