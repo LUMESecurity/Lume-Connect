@@ -8,6 +8,15 @@ export type UserRole =
 export type OrganizationStatus = "active" | "suspended";
 export type PresenceStatus = "available" | "busy" | "in_meeting" | "offline";
 export type MemberStatus = "active" | "invited" | "deactivated";
+export type WorkspaceTheme = "light" | "dark";
+export type WorkspaceNavId =
+  | "activity"
+  | "chat"
+  | "meet"
+  | "calendar"
+  | "tasks"
+  | "files"
+  | "settings";
 
 export interface Organization {
   id: string;
@@ -52,6 +61,18 @@ export interface AuthUser {
   phone?: string;
   avatar_url?: string;
   presence_status?: PresenceStatus;
+}
+
+export interface WorkspaceMemberPresence {
+  userId: string;
+  organizationId: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  status: PresenceStatus;
+  lastSeenAt: string;
+  activeTabs?: number;
+  isCurrentUser?: boolean;
 }
 
 // Backwards compatibility alias

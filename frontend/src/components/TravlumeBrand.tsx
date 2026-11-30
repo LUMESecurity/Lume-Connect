@@ -12,32 +12,35 @@ export function TravlumeBrand({
   return (
     <div className={`flex items-center gap-3 ${className}`}>
       {/* Brand Icon / Logo Mark */}
-      <div className="relative h-10 w-10 rounded-xl bg-[#242D53] border border-[#D2B68D]/40 flex items-center justify-center shadow-sm overflow-hidden flex-shrink-0">
-        <span className="font-extrabold text-base tracking-tighter text-[#D2B68D]">
-          TL
+      <div className="relative h-10 w-10 rounded-xl bg-[#243354] border border-[#D9B68F]/40 flex items-center justify-center shadow-sm overflow-hidden flex-shrink-0">
+        <span className="font-extrabold text-base tracking-tighter text-[#D9B68F]">
+          LC
         </span>
-        <div className="absolute inset-x-0 bottom-0 h-1 bg-gradient-to-r from-[#D2B68D] to-[#C4A67D]" />
+        <div className="absolute inset-x-0 bottom-0 h-1 bg-gradient-to-r from-[#D9B68F] to-[#C59B6D]" />
       </div>
 
       {/* Typography */}
       <div className="flex flex-col">
         <div className="flex items-center gap-1.5 leading-none">
           <span
-            className={`font-extrabold text-xl tracking-tight ${
-              variant === "dark" ? "text-white" : "text-[#242D53]"
-            }`}
+            className={`font-extrabold text-xl tracking-tight ${variant === "dark" ? "text-[#F8FAFC]" : "text-[#243354]"
+              }`}
           >
-            Trav<span className="text-[#D2B68D]">Lume</span>
+            Lume
           </span>
-          <span className="text-xs font-semibold px-1.5 py-0.5 rounded bg-[#242D53]/10 text-[#242D53] border border-[#242D53]/15 tracking-wide">
+          <span
+            className={`text-xs font-semibold px-1.5 py-0.5 rounded border tracking-wide ${variant === "dark"
+                ? "bg-[#243354] text-[#D9B68F] border-[#334155]"
+                : "bg-[#F5EBE0] text-[#243354] border-[#D9B68F]/40"
+              }`}
+          >
             Connect
           </span>
         </div>
         {showSubtitle && (
           <span
-            className={`text-[10px] tracking-wider font-semibold uppercase mt-1 ${
-              variant === "dark" ? "text-slate-400" : "text-slate-500"
-            }`}
+            className={`text-[10px] tracking-wider font-semibold uppercase mt-1 ${variant === "dark" ? "text-[#CBD5E1]" : "text-[#64748B]"
+              }`}
           >
             Enterprise Super Admin
           </span>
