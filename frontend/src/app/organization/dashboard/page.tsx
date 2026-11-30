@@ -127,7 +127,6 @@ function DashboardContent() {
     currentStatus,
     setPresenceStatus,
     isConnected,
-    isOnlineNetwork,
     activeTabCount,
     orgId,
   } = useWorkspacePresence();
