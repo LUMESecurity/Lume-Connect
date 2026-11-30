@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "TravLume Connect - Super Admin",
-  description: "Enterprise Super Admin Portal for TravLume Connect",
+  title: "Lume Connect",
+  description: "Enterprise Collaboration & Organization Portal for Lume Connect",
 };
 
 export default function RootLayout({

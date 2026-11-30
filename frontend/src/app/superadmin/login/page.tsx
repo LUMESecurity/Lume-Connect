@@ -119,7 +119,7 @@ export default function LoginPage() {
             style={{ backgroundColor: "rgba(210, 182, 141, 0.2)", color: "#D2B68D", borderColor: "rgba(210, 182, 141, 0.3)" }}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>TravLume Tech Enterprise Platform</span>
+            <span>Lume Connect Enterprise Platform</span>
           </div>
 
           <h1
@@ -186,7 +186,7 @@ export default function LoginPage() {
 
         {/* Bottom: Legal / Status Footer */}
         <div className="relative z-10 pt-6 border-t border-white/10 flex items-center justify-between text-xs text-slate-400" style={{ borderColor: "rgba(255, 255, 255, 0.1)", color: "#94a3b8" }}>
-          <span>&copy; {new Date().getFullYear()} TravLume Tech Private Limited</span>
+          <span>&copy; {new Date().getFullYear()} Lume Connect</span>
           <span className="inline-flex items-center gap-1.5 text-emerald-400 font-medium">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             RBAC Active
@@ -334,7 +334,7 @@ export default function LoginPage() {
           {/* Enterprise Compliance Notice */}
           <div className="pt-6 border-t border-slate-100 flex items-center justify-center gap-2 text-xs text-slate-400">
             <Lock className="w-3.5 h-3.5 text-slate-400" />
-            <span>Role-Based Access &bull; Powered by TravLume &amp; Supabase</span>
+            <span>Role-Based Access &bull; Powered by Lume Connect &amp; Supabase</span>
           </div>
         </div>
       </div>
