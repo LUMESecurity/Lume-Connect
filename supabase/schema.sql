@@ -97,7 +97,260 @@ ON CONFLICT (email) DO UPDATE
 SET password = EXCLUDED.password, last_login = now();
 
 -- =========================================================
--- 5. Story 1.2: Workspace Live Presence Tracking & RLS
+-- 5. Ticket 1.4: Employee Profile & Organization Management
+-- =========================================================
+
+-- 5.1 Organization Settings columns
+ALTER TABLE public.organizations
+    ADD COLUMN IF NOT EXISTS logo_url TEXT,
+    ADD COLUMN IF NOT EXISTS allowed_domains TEXT[] DEFAULT '{}';
+
+-- 5.2 Employee / Member Profiles table
+CREATE TABLE IF NOT EXISTS public.organization_members (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+    email TEXT NOT NULL,
+    display_name TEXT,
+    job_title TEXT,
+    phone TEXT,
+    avatar_url TEXT,
+    presence_status TEXT NOT NULL DEFAULT 'available'
+        CHECK (presence_status IN ('available', 'busy', 'in_meeting', 'offline')),
+    status TEXT NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'invited', 'deactivated')),
+    role TEXT NOT NULL DEFAULT 'member'
+        CHECK (role IN ('org_admin', 'manager', 'member')),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    CONSTRAINT uq_organization_members_org_email UNIQUE (organization_id, email)
+);
+
+-- Ensure columns exist when upgrading existing organization_members tables
+ALTER TABLE public.organization_members
+    ADD COLUMN IF NOT EXISTS display_name TEXT,
+    ADD COLUMN IF NOT EXISTS job_title TEXT,
+    ADD COLUMN IF NOT EXISTS phone TEXT,
+    ADD COLUMN IF NOT EXISTS avatar_url TEXT,
+    ADD COLUMN IF NOT EXISTS presence_status TEXT NOT NULL DEFAULT 'available',
+    ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active',
+    ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'member';
+
+CREATE INDEX IF NOT EXISTS idx_organization_members_org_id ON public.organization_members(organization_id);
+CREATE INDEX IF NOT EXISTS idx_organization_members_user_id ON public.organization_members(user_id);
+CREATE INDEX IF NOT EXISTS idx_organization_members_email ON public.organization_members(email);
+CREATE INDEX IF NOT EXISTS idx_organization_members_role_status ON public.organization_members(organization_id, role, status);
+
+-- 5.3 Supabase Storage Buckets (avatars and org-assets)
+-- file_size_limit: 5242880 bytes (5MB)
+-- allowed_mime_types: ARRAY['image/png', 'image/jpeg', 'image/webp']
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'storage') THEN
+        INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+        VALUES
+            ('avatars', 'avatars', true, 5242880, ARRAY['image/png', 'image/jpeg', 'image/webp']),
+            ('org-assets', 'org-assets', true, 5242880, ARRAY['image/png', 'image/jpeg', 'image/webp'])
+        ON CONFLICT (id) DO UPDATE SET
+            public = EXCLUDED.public,
+            file_size_limit = EXCLUDED.file_size_limit,
+            allowed_mime_types = EXCLUDED.allowed_mime_types;
+    END IF;
+END
+$$;
+
+-- Storage RLS Policies for avatars and org-assets
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = 'storage' AND table_name = 'objects'
+    ) THEN
+        ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+
+        DROP POLICY IF EXISTS "Public can view avatars and org-assets" ON storage.objects;
+        CREATE POLICY "Public can view avatars and org-assets"
+        ON storage.objects FOR SELECT
+        USING (bucket_id IN ('avatars', 'org-assets'));
+
+        DROP POLICY IF EXISTS "Authenticated users can upload avatars" ON storage.objects;
+        CREATE POLICY "Authenticated users can upload avatars"
+        ON storage.objects FOR INSERT
+        TO authenticated
+        WITH CHECK (
+            bucket_id = 'avatars'
+            AND (
+                LOWER(storage.extension(name)) IN ('png', 'jpg', 'jpeg', 'webp')
+            )
+        );
+
+        DROP POLICY IF EXISTS "Users can update own avatar" ON storage.objects;
+        CREATE POLICY "Users can update own avatar"
+        ON storage.objects FOR UPDATE
+        TO authenticated
+        USING (bucket_id = 'avatars');
+
+        DROP POLICY IF EXISTS "Users can delete own avatar" ON storage.objects;
+        CREATE POLICY "Users can delete own avatar"
+        ON storage.objects FOR DELETE
+        TO authenticated
+        USING (bucket_id = 'avatars');
+
+        DROP POLICY IF EXISTS "Org admins can manage org assets" ON storage.objects;
+        CREATE POLICY "Org admins can manage org assets"
+        ON storage.objects FOR ALL
+        TO authenticated
+        USING (
+            bucket_id = 'org-assets'
+            AND (
+                EXISTS (
+                    SELECT 1 FROM public.organization_members om
+                    WHERE om.user_id = auth.uid()
+                      AND om.role = 'org_admin'
+                      AND om.status = 'active'
+                )
+                OR EXISTS (
+                    SELECT 1 FROM public.organizations o
+                    WHERE o.user_id = auth.uid()
+                       OR lower(o.email) = lower(auth.jwt() ->> 'email')
+                )
+                OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+            )
+        );
+    END IF;
+END
+$$;
+
+-- 5.4 Table RLS Policies for public.organization_members & public.organizations
+ALTER TABLE public.organization_members ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Members can view same-org members" ON public.organization_members;
+DROP POLICY IF EXISTS "Users can update own profile fields" ON public.organization_members;
+DROP POLICY IF EXISTS "Org admins can manage members" ON public.organization_members;
+
+-- Org members can view colleague profiles in their own organization
+CREATE POLICY "Members can view same-org members"
+ON public.organization_members
+FOR SELECT
+TO authenticated
+USING (
+    organization_id IN (
+        SELECT om.organization_id FROM public.organization_members om WHERE om.user_id = auth.uid()
+        UNION
+        SELECT o.id FROM public.organizations o WHERE o.user_id = auth.uid() OR lower(o.email) = lower(auth.jwt() ->> 'email')
+    )
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+);
+
+-- Users can update their own profile fields (excluding role and status via trigger)
+CREATE POLICY "Users can update own profile fields"
+ON public.organization_members
+FOR UPDATE
+TO authenticated
+USING (user_id = auth.uid() OR lower(email) = lower(auth.jwt() ->> 'email'))
+WITH CHECK (user_id = auth.uid() OR lower(email) = lower(auth.jwt() ->> 'email'));
+
+-- Organization Admins can manage all members (insert, update, delete) in their organization
+CREATE POLICY "Org admins can manage members"
+ON public.organization_members
+FOR ALL
+TO authenticated
+USING (
+    EXISTS (
+        SELECT 1 FROM public.organization_members admin_om
+        WHERE admin_om.user_id = auth.uid()
+          AND admin_om.organization_id = organization_members.organization_id
+          AND admin_om.role = 'org_admin'
+          AND admin_om.status = 'active'
+    )
+    OR EXISTS (
+        SELECT 1 FROM public.organizations o
+        WHERE o.id = organization_members.organization_id
+          AND (o.user_id = auth.uid() OR lower(o.email) = lower(auth.jwt() ->> 'email'))
+    )
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+);
+
+-- Org Admins can update organization settings (name, logo_url, allowed_domains)
+DROP POLICY IF EXISTS "Org admins can update organization settings" ON public.organizations;
+CREATE POLICY "Org admins can update organization settings"
+ON public.organizations
+FOR UPDATE
+TO authenticated
+USING (
+    id IN (
+        SELECT om.organization_id FROM public.organization_members om
+        WHERE om.user_id = auth.uid() AND om.role = 'org_admin' AND om.status = 'active'
+    )
+    OR user_id = auth.uid()
+    OR lower(email) = lower(auth.jwt() ->> 'email')
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+)
+WITH CHECK (
+    id IN (
+        SELECT om.organization_id FROM public.organization_members om
+        WHERE om.user_id = auth.uid() AND om.role = 'org_admin' AND om.status = 'active'
+    )
+    OR user_id = auth.uid()
+    OR lower(email) = lower(auth.jwt() ->> 'email')
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+);
+
+-- Trigger: enforce that only org_admin can update role and status on organization_members
+CREATE OR REPLACE FUNCTION public.check_member_profile_update()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    caller_is_admin BOOLEAN := false;
+BEGIN
+    -- Check if caller is super_admin, organization owner, or active org_admin
+    IF (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin' THEN
+        caller_is_admin := true;
+    ELSIF EXISTS (
+        SELECT 1 FROM public.organizations o
+        WHERE o.id = OLD.organization_id
+          AND (o.user_id = auth.uid() OR lower(o.email) = lower(auth.jwt() ->> 'email'))
+    ) THEN
+        caller_is_admin := true;
+    ELSIF EXISTS (
+        SELECT 1 FROM public.organization_members om
+        WHERE om.organization_id = OLD.organization_id
+          AND om.user_id = auth.uid()
+          AND om.role = 'org_admin'
+          AND om.status = 'active'
+    ) THEN
+        caller_is_admin := true;
+    END IF;
+
+    -- If not admin, restrict changes to profile fields only
+    IF NOT caller_is_admin THEN
+        IF NEW.role IS DISTINCT FROM OLD.role THEN
+            RAISE EXCEPTION 'Forbidden: Only organization administrators can modify member roles.';
+        END IF;
+        IF NEW.status IS DISTINCT FROM OLD.status THEN
+            RAISE EXCEPTION 'Forbidden: Only organization administrators can modify member status.';
+        END IF;
+        IF NEW.organization_id IS DISTINCT FROM OLD.organization_id THEN
+            RAISE EXCEPTION 'Forbidden: Organization ID cannot be modified.';
+        END IF;
+    END IF;
+
+    NEW.updated_at := timezone('utc'::text, now());
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_check_member_profile_update ON public.organization_members;
+CREATE TRIGGER trg_check_member_profile_update
+BEFORE UPDATE ON public.organization_members
+FOR EACH ROW
+EXECUTE FUNCTION public.check_member_profile_update();
+
+-- =========================================================
+-- 6. Story 1.2: Workspace Live Presence Tracking & RLS
 -- =========================================================
 CREATE TABLE IF NOT EXISTS public.user_presence (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

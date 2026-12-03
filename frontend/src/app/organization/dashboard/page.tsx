@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { getCurrentUser, getVerifiedSession } from "@/lib/supabase/service";
 import { useWorkspacePresence } from "@/lib/supabase/presence";
@@ -15,6 +16,7 @@ import {
 } from "@/components/PresenceBadge";
 import {
   Activity,
+  ArrowRight,
   Bell,
   Building2,
   Calendar,
@@ -28,6 +30,7 @@ import {
   Settings,
   Shield,
   ShieldCheck,
+  User,
   Users,
   Video,
 } from "lucide-react";
@@ -124,7 +127,6 @@ function DashboardContent() {
     currentStatus,
     setPresenceStatus,
     isConnected,
-    isOnlineNetwork,
     activeTabCount,
     orgId,
   } = useWorkspacePresence();
@@ -149,6 +151,11 @@ function DashboardContent() {
   const section = SECTION_META[activeView];
   const SectionIcon = section.icon;
 
+  const isOrgAdmin =
+    currentUser?.role === "org_admin" ||
+    currentUser?.role === "organization" ||
+    currentUser?.role === "super_admin";
+
   const statusCounts = QUICK_STATUSES.reduce<Record<PresenceStatus, number>>(
     (acc, status) => {
       acc[status] = members.filter((m) => m.status === status).length;
@@ -171,7 +178,7 @@ function DashboardContent() {
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
               {activeView === "activity"
-                ? `Welcome, ${currentUser?.name || "Organization"}!`
+                ? `Welcome, ${currentUser?.display_name || currentUser?.name || "Organization"}!`
                 : section.title}
             </h1>
             <p className="text-sm text-[#CBD5E1] dark:text-[#243354]/85 leading-relaxed">
@@ -182,22 +189,103 @@ function DashboardContent() {
           <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end gap-2 flex-shrink-0">
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/15 border border-white/20 text-[#F8FAFC] dark:bg-[#243354]/10 dark:border-[#243354]/20 dark:text-[#243354] text-xs font-semibold">
               <Radio
-                className={`w-3.5 h-3.5 ${isConnected ? "text-[#22C55E] dark:text-[#15803D]" : "text-[#CBD5E1] dark:text-[#243354]"
-                  }`}
+                className={`w-3.5 h-3.5 ${
+                  isConnected
+                    ? "text-[#22C55E] dark:text-[#15803D]"
+                    : "text-[#CBD5E1] dark:text-[#243354]"
+                }`}
               />
               <span>
-                {isOnlineNetwork
-                  ? isConnected
-                    ? `Supabase Realtime (${activeTabCount} ${activeTabCount === 1 ? "tab" : "tabs"
-                    })`
-                    : `Local Sync (${activeTabCount} ${activeTabCount === 1 ? "tab" : "tabs"
-                    })`
-                  : "Network Offline"}
+                {isConnected ? "Realtime Live" : "Connecting Presence"}
+              </span>
+              <span className="text-[10px] opacity-80">
+                ({activeTabCount} tab{activeTabCount === 1 ? "" : "s"})
               </span>
             </div>
             <PresenceBadge status={currentStatus} variant="pill" />
           </div>
         </div>
+      </div>
+
+      {/* Quick Action Navigation Cards (Ticket 1.4 & Ticket 1.1.4 Integration) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <Link
+          href="/organization/profile"
+          className="group bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] hover:border-[#D9B68F] p-5 shadow-2xs hover:shadow-md transition-all flex items-center justify-between"
+        >
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] group-hover:bg-[#243354] group-hover:text-[#D9B68F] flex items-center justify-center transition-colors">
+              <User className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-[var(--text-primary)] group-hover:text-[#243354] dark:group-hover:text-[#D9B68F] transition-colors">
+                My Profile & Presence
+              </h3>
+              <p className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
+                Photo, title, contact & status
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-[#94A3B8] group-hover:text-[#D9B68F] group-hover:translate-x-1 transition-all" />
+        </Link>
+
+        {isOrgAdmin ? (
+          <Link
+            href="/organization/settings"
+            className="group bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] hover:border-[#D9B68F] p-5 shadow-2xs hover:shadow-md transition-all flex items-center justify-between"
+          >
+            <div className="flex items-center gap-3.5">
+              <div className="w-11 h-11 rounded-xl bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] group-hover:bg-[#243354] group-hover:text-[#D9B68F] flex items-center justify-center transition-colors">
+                <Settings className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[var(--text-primary)] group-hover:text-[#243354] dark:group-hover:text-[#D9B68F] transition-colors">
+                  Workspace Settings
+                </h3>
+                <p className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
+                  Branding, domains & members
+                </p>
+              </div>
+            </div>
+            <ArrowRight className="w-4 h-4 text-[#94A3B8] group-hover:text-[#D9B68F] group-hover:translate-x-1 transition-all" />
+          </Link>
+        ) : (
+          <div className="bg-[var(--bg-surface)]/60 rounded-2xl border border-[var(--border-subtle)] p-5 flex items-center justify-between opacity-60">
+            <div className="flex items-center gap-3.5">
+              <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500 flex items-center justify-center">
+                <Settings className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[#64748B]">
+                  Workspace Settings
+                </h3>
+                <p className="text-xs text-[#94A3B8]">
+                  Org Admin access required
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <Link
+          href="/prototype/tasks"
+          className="group bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] hover:border-[#D9B68F] p-5 shadow-2xs hover:shadow-md transition-all flex items-center justify-between"
+        >
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-[#D9B68F]/25 text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] group-hover:bg-[#D9B68F] group-hover:text-[#243354] flex items-center justify-center transition-colors">
+              <CheckSquare className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-[var(--text-primary)] group-hover:text-[#243354] dark:group-hover:text-[#D9B68F] transition-colors">
+                Sprint Kanban Board
+              </h3>
+              <p className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
+                Interactive task board & drawer
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-[#94A3B8] group-hover:text-[#D9B68F] group-hover:translate-x-1 transition-all" />
+        </Link>
       </div>
 
       {/* Live Teammates Presence Strip & Directory */}
@@ -229,10 +317,11 @@ function DashboardContent() {
                   key={st}
                   type="button"
                   onClick={() => void setPresenceStatus(st)}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer flex items-center gap-1.5 ${isSelected
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                    isSelected
                       ? "border-[#243354] bg-[#F5EBE0] text-[#243354] dark:border-[#D9B68F] dark:bg-[#243354] dark:text-[#D9B68F]"
                       : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[#475569] hover:border-[#C59B6D] dark:text-[#CBD5E1] dark:hover:border-[#D9B68F]"
-                    }`}
+                  }`}
                 >
                   <span
                     className="w-2 h-2 rounded-full"
@@ -353,7 +442,7 @@ function DashboardContent() {
             </div>
           </div>
           <div className="text-xl font-extrabold text-[var(--text-primary)] capitalize">
-            {currentUser?.role || "Organization"}
+            {currentUser?.role?.replace("_", " ") || "Member"}
           </div>
           <p className="text-xs text-[#64748B] dark:text-[#CBD5E1] mt-1">
             Access restricted to organization workspace (RBAC enforced)
