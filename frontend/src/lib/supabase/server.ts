@@ -4,6 +4,17 @@ import { createClient, SupabaseClient, User } from "@supabase/supabase-js";
 import { Organization, OrganizationMember, UserRole } from "./types";
 
 export const SUPER_ADMIN_EMAIL = "admin@lumeconnect.com";
+export const SUPER_ADMIN_EMAILS = [
+  "admin@lumeconnect.com",
+  "admin@lumeconnect.in",
+] as const;
+
+export function isSuperAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return (SUPER_ADMIN_EMAILS as readonly string[]).includes(
+    email.trim().toLowerCase()
+  );
+}
 
 const DEFAULT_SUPABASE_URL = "https://ujhuxmfsvfnnmrspgkqc.supabase.co";
 const DEFAULT_SUPABASE_ANON_KEY = "sb_publishable_s1_F6J0hTD6ciaDvHEYipA_SvdKhmxq";
@@ -66,7 +77,10 @@ export function getSupabaseUrl(): string {
 }
 
 export function getSupabaseAnonKey(): string {
-  const configured = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+  const configured =
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY?.trim() ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim();
   if (!configured || configured === "your-anon-key-here" || configured === "placeholder-key") {
     return DEFAULT_SUPABASE_ANON_KEY;
   }
@@ -75,7 +89,7 @@ export function getSupabaseAnonKey(): string {
 
 export function getServiceRoleKey(): string | null {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!key || key === "your-service-role-key-here") {
+  if (!key || key === "your-service-role-key-here" || key.includes("<")) {
     return null;
   }
   return key;
@@ -163,7 +177,7 @@ export async function verifyAuthenticatedSession(
         if (parsed?.email) {
           const email = parsed.email.toLowerCase();
           const role = (parsed.role as UserRole) || "organization";
-          const isSuperAdmin = email === SUPER_ADMIN_EMAIL && role === "super_admin";
+          const isSuperAdmin = isSuperAdminEmail(email) && role === "super_admin";
           const synthesizedUser: User = {
             id: parsed.id || parsed.user_id || "session-user-id",
             app_metadata: {},
@@ -189,12 +203,17 @@ export async function verifyAuthenticatedSession(
       }
     }
 
-    // Check test header if in local environment
-    const testEmail = request?.headers.get("x-user-email");
+    // Check test header only in non-production or when explicitly enabled
+    const allowTestAuthHeaders =
+      process.env.NODE_ENV !== "production" ||
+      process.env.ENABLE_TEST_AUTH_HEADERS === "true";
+    const testEmail = allowTestAuthHeaders
+      ? request?.headers.get("x-user-email")
+      : null;
     if (testEmail) {
       const email = testEmail.toLowerCase();
       const role = (request?.headers.get("x-user-role") as UserRole) || "org_admin";
-      const isSuperAdmin = email === SUPER_ADMIN_EMAIL && role === "super_admin";
+      const isSuperAdmin = isSuperAdminEmail(email) && role === "super_admin";
       const testUser: User = {
         id: request?.headers.get("x-user-id") || "test-user-id",
         app_metadata: {},
@@ -235,7 +254,7 @@ export async function verifyAuthenticatedSession(
 
   // Verify role against DB when metadata role is missing or when checking super_admin
   const adminClient = createSupabaseAdminClient();
-  if (adminClient && (!metadataRole || email === SUPER_ADMIN_EMAIL)) {
+  if (adminClient && (!metadataRole || isSuperAdminEmail(email))) {
     const { data: orgRow } = await adminClient
       .from("organizations")
       .select("role")
@@ -257,7 +276,7 @@ export async function verifyAuthenticatedSession(
     }
   }
 
-  const isSuperAdmin = email === SUPER_ADMIN_EMAIL && resolvedRole === "super_admin";
+  const isSuperAdmin = isSuperAdminEmail(email) && resolvedRole === "super_admin";
 
   return {
     user,
@@ -286,7 +305,7 @@ export async function verifySuperAdminSession(
       role: session.role,
       isSuperAdmin: false,
       status: 403,
-      error: `Forbidden: Only Super Admin (${SUPER_ADMIN_EMAIL}) is authorized.`,
+      error: `Forbidden: Only Super Admin (${SUPER_ADMIN_EMAILS.join(" or ")}) is authorized.`,
     };
   }
 

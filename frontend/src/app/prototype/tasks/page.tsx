@@ -95,100 +95,113 @@ export interface SearchResultItem {
 }
 
 /* =========================================================================
-   Initial Mock Data
-   10 Realistic TravLume Tasks: LUME-101 to LUME-110
+   Team Members (5 Sprint Members)
+   ========================================================================= */
+
+const TEAM_MEMBERS: {
+  name: string;
+  avatar: string;
+  role: string;
+  presenceLabel: string;
+  badge: string;
+}[] = [
+  {
+    name: "Gagan A",
+    avatar: "GA",
+    role: "Full-Stack Engineer",
+    presenceLabel: "Available",
+    badge: "Online",
+  },
+  {
+    name: "Kavana TS",
+    avatar: "KT",
+    role: "Security Engineer",
+    presenceLabel: "Available",
+    badge: "Online",
+  },
+  {
+    name: "gk Mahalakshmi",
+    avatar: "GM",
+    role: "Product Operations",
+    presenceLabel: "Busy",
+    badge: "Busy",
+  },
+  {
+    name: "Arya Kanduri",
+    avatar: "AK",
+    role: "UI/UX Lead",
+    presenceLabel: "In Meeting",
+    badge: "In Meeting",
+  },
+  {
+    name: "Sachinsomra",
+    avatar: "SS",
+    role: "UI/UX Designer",
+    presenceLabel: "Available",
+    badge: "Online",
+  },
+];
+
+/* =========================================================================
+   Initial Miro Sprint Board Data (12 Cards)
+   Distribution: Not Started (0), To Do (1), In Progress (2),
+   In Review (2), Completed (7)
    ========================================================================= */
 
 const INITIAL_TASKS: Task[] = [
   {
-    id: "LUME-101",
-    title: "Supabase Schema Migration & RLS Security Policies",
+    id: "TASK-1.1.1B",
+    title: "Design System & Reusable UI Component Library (Figma)",
     description:
-      "Define PostgreSQL tables for organization members, presence tracking, and enforce strict row-level security for auth.uid().",
-    status: "completed",
-    priority: "High",
+      "Standardize secondary TravLume UI components, interactive state variants, spacing tokens, and responsive card specifications in the shared Figma component library.",
+    status: "to_do",
+    priority: "Medium",
     assignee: {
-      name: "Kavana TS",
-      avatar: "KT",
-      role: "Security Engineer",
+      name: "Sachinsomra",
+      avatar: "SS",
+      role: "UI/UX Designer",
     },
-    dueDate: "Nov 28, 2026",
+    dueDate: "Dec 12, 2026",
     subtasks: [
-      { id: "s1", title: "Create public.organization_members schema", completed: true },
-      { id: "s2", title: "Configure RLS policies for auth.uid()", completed: true },
-      { id: "s3", title: "Add automated updated_at SQL triggers", completed: true },
+      { id: "s1", title: "Audit button & badge variant states in Figma", completed: false },
+      { id: "s2", title: "Publish modal and drawer elevation tokens", completed: false },
+      { id: "s3", title: "Sync reusable card templates with frontend Tailwind tokens", completed: false },
     ],
-    comments: [
-      {
-        id: "c1",
-        author: "Kavana TS",
-        avatar: "KT",
-        timestamp: "Nov 28, 4:15 PM",
-        text: "Migration verified against local Supabase instance. All 7 RLS test suites passing.",
-      },
-    ],
+    comments: [],
   },
   {
-    id: "LUME-102",
-    title: "TravLume Brand Tokens & Shared Workspace Shell",
+    id: "TICKET-1.5",
+    title: "Ticket 1.5 — Subscription & Administration Management",
     description:
-      "Integrate Slate Blue (#243354) and Sand/Tan (#D9B68F) color palettes across the top navbar, workspace sidebar, and typography.",
-    status: "completed",
-    priority: "Medium",
+      "Design and implement tenant subscription tiers, billing seat quotas, plan upgrade controls, and Super Admin license administration workflows.",
+    status: "in_progress",
+    priority: "High",
     assignee: {
       name: "Arya Kanduri",
       avatar: "AK",
       role: "UI/UX Lead",
     },
-    dueDate: "Nov 29, 2026",
+    dueDate: "Dec 14, 2026",
     subtasks: [
-      { id: "s1", title: "Export SVG icons with 2-color brand stroke", completed: true },
-      { id: "s2", title: "Build responsive WorkspaceSidebar component", completed: true },
-      { id: "s3", title: "Configure dark/light theme token fallbacks", completed: true },
+      { id: "s1", title: "Define subscription plan matrix and seat limits", completed: true },
+      { id: "s2", title: "Build Super Admin billing & plan management views", completed: true },
+      { id: "s3", title: "Wire API guards for active subscription status", completed: false },
     ],
     comments: [
       {
         id: "c1",
         author: "Arya Kanduri",
         avatar: "AK",
-        timestamp: "Nov 29, 2:30 PM",
-        text: "Brand tokens verified in Figma tokens studio and matching exact 1440x900 viewport specs.",
+        timestamp: "Today, 9:45 AM",
+        text: "Finalizing the subscription tier summary cards and invoice history table.",
       },
     ],
   },
   {
-    id: "LUME-103",
-    title: "Realtime Presence Heartbeat & Status Engine",
+    id: "TASK-1.1.4",
+    title: "[Task 1.1.4] Kanban Task Board, Notifications, Global Search & Clickable Prototype (Figma)",
     description:
-      "Implement client-side presence broadcast over Supabase channels with 30-second heartbeat and automated offline disconnect detection.",
-    status: "in_review",
-    priority: "High",
-    assignee: {
-      name: "Gagan A",
-      avatar: "GA",
-      role: "Full-Stack Engineer",
-    },
-    dueDate: "Nov 30, 2026",
-    subtasks: [
-      { id: "s1", title: "Setup Supabase presence channel listeners", completed: true },
-      { id: "s2", title: "Implement heartbeat interval with cleanup on unmount", completed: true },
-      { id: "s3", title: "Render PresenceBadge dot and pill indicators", completed: false },
-    ],
-    comments: [
-      {
-        id: "c1",
-        author: "Gagan A",
-        avatar: "GA",
-        timestamp: "Nov 30, 5:40 PM",
-        text: "Heartbeat engine is ready for PR review. Handles tab hidden visibility changes seamlessly.",
-      },
-    ],
-  },
-  {
-    id: "LUME-104",
-    title: "Ticket 1.1.4 — Kanban Board Prototype & Figma Export",
-    description:
-      "Build high-fidelity 5-column Kanban board, task detail modal, notifications drawer, and global search command palette with Figma export helper mode.",
+      "Build high-fidelity 5-column Kanban board with drag-and-drop, task detail modal, notifications drawer, and global search command palette with Figma export helper mode.",
     status: "in_progress",
     priority: "High",
     assignee: {
@@ -196,13 +209,13 @@ const INITIAL_TASKS: Task[] = [
       avatar: "GA",
       role: "Full-Stack Engineer",
     },
-    dueDate: "Dec 02, 2026",
+    dueDate: "Dec 11, 2026",
     subtasks: [
-      { id: "s1", title: "5-column Kanban layout with priority badges", completed: true },
+      { id: "s1", title: "5-column Kanban layout with priority badges & drag-and-drop", completed: true },
       { id: "s2", title: "Task detail modal with interactive subtask checklist", completed: true },
       { id: "s3", title: "Slide-over notifications drawer with Jitsi invite", completed: true },
       { id: "s4", title: "Global search command palette with 6 grouped categories", completed: true },
-      { id: "s5", title: "Figma export layout stacking 4 distinct 1440x900 frames", completed: true },
+      { id: "s5", title: "Figma export layout stacking 4 distinct 1440x900 frames", completed: false },
     ],
     comments: [
       {
@@ -217,15 +230,15 @@ const INITIAL_TASKS: Task[] = [
         author: "Gagan A",
         avatar: "GA",
         timestamp: "Today, 11:30 AM",
-        text: "Added dedicated 'Figma Export Layout' toggle that renders all 4 frames at exact 1440x900 dimensions.",
+        text: "Added drag-and-drop across all 5 columns and dedicated 4-frame Figma Export Layout toggle.",
       },
     ],
   },
   {
-    id: "LUME-105",
-    title: "Employee Profile & Organization Management Backend",
+    id: "TICKET-1.4",
+    title: "Ticket 1.4 — Employee Profile & Organization Management",
     description:
-      "Implement authenticated endpoints for member role upgrades, presence status overrides, and avatar uploads to Supabase storage.",
+      "Implement authenticated endpoints and workspace UI for member profile updates, role management, avatar uploads, and organization domain settings.",
     status: "in_review",
     priority: "High",
     assignee: {
@@ -233,11 +246,11 @@ const INITIAL_TASKS: Task[] = [
       avatar: "KT",
       role: "Security Engineer",
     },
-    dueDate: "Dec 01, 2026",
+    dueDate: "Dec 09, 2026",
     subtasks: [
       { id: "s1", title: "Create PATCH /api/organization/profile endpoint", completed: true },
       { id: "s2", title: "Enforce last active org_admin protection logic", completed: true },
-      { id: "s3", title: "Add real-time session invalidation on member deactivation", completed: false },
+      { id: "s3", title: "Verify avatar & org-assets storage RLS policies", completed: false },
     ],
     comments: [
       {
@@ -245,45 +258,100 @@ const INITIAL_TASKS: Task[] = [
         author: "Kavana TS",
         avatar: "KT",
         timestamp: "Yesterday, 3:20 PM",
-        text: "Last admin protection guard blocks any demotion if count <= 1.",
+        text: "Last admin protection guard blocks any demotion if active org_admin count <= 1.",
       },
     ],
   },
   {
-    id: "LUME-106",
-    title: "Jitsi Meet In-App Video Conferencing Dock",
+    id: "TICKET-1.3",
+    title: "Ticket 1.3 — Employee Invitations, Authentication & RBAC",
     description:
-      "Embed 8x8 Jitsi Meet container into workspace meeting tab with picture-in-picture floating mini-dock when navigating chat or tasks.",
-    status: "in_progress",
-    priority: "Medium",
+      "Enforce invite-only employee onboarding, domain allowlist validation, deactivated account revocation, and server-side RBAC checks across organization routes.",
+    status: "in_review",
+    priority: "High",
     assignee: {
-      name: "Arya Kanduri",
-      avatar: "AK",
-      role: "UI/UX Lead",
+      name: "Kavana TS",
+      avatar: "KT",
+      role: "Security Engineer",
     },
-    dueDate: "Dec 03, 2026",
+    dueDate: "Dec 08, 2026",
     subtasks: [
-      { id: "s1", title: "Load external Jitsi Meet API script", completed: true },
-      { id: "s2", title: "Design responsive video grid container", completed: true },
-      { id: "s3", title: "Implement draggable floating meeting pill", completed: false },
+      { id: "s1", title: "Verify invite token & allowed domain validation", completed: true },
+      { id: "s2", title: "Enforce immediate session revocation on deactivation", completed: true },
+      { id: "s3", title: "Complete final RBAC integration review", completed: false },
     ],
     comments: [
       {
         id: "c1",
-        author: "Arya Kanduri",
-        avatar: "AK",
-        timestamp: "Today, 9:00 AM",
-        text: "Testing Jitsi iframe sandbox permissions for camera and microphone access.",
+        author: "Kavana TS",
+        avatar: "KT",
+        timestamp: "Yesterday, 5:10 PM",
+        text: "Middleware live status check and role guards are ready for PR sign-off.",
       },
     ],
   },
   {
-    id: "LUME-107",
-    title: "Shared Team Files & Asset Storage Bucket",
+    id: "SEC-001",
+    title: "Fix Critical Security Bug – Super Admin Login Accepts Any Wrong Password",
     description:
-      "Setup Supabase storage bucket `org-assets` with 5MB upload limits and virus scanning stub for team attachments.",
-    status: "to_do",
-    priority: "Medium",
+      "Enforce fail-closed password verification in /api/auth/login so Super Admin authentication rejects invalid passwords and validates against seeded hashes, DB credentials, and Supabase Auth.",
+    status: "completed",
+    priority: "High",
+    assignee: {
+      name: "Gagan A",
+      avatar: "GA",
+      role: "Full-Stack Engineer",
+    },
+    dueDate: "Dec 03, 2026",
+    subtasks: [
+      { id: "s1", title: "Remove permissive fallback on Super Admin login", completed: true },
+      { id: "s2", title: "Verify SHA-256 and salted hash checks fail closed", completed: true },
+      { id: "s3", title: "Validate 401 response on incorrect password attempts", completed: true },
+    ],
+    comments: [
+      {
+        id: "c1",
+        author: "Gagan A",
+        avatar: "GA",
+        timestamp: "Dec 03, 4:00 PM",
+        text: "Patched fail-closed verification and confirmed wrong passwords return 401.",
+      },
+    ],
+  },
+  {
+    id: "BUG-002",
+    title: "Fix Missing SUPABASE_SERVICE_ROLE_KEY Error When Deleting Organizations",
+    description:
+      "Add clear server-side validation and error reporting when SUPABASE_SERVICE_ROLE_KEY is missing, and ensure Admin client initialization works cleanly across organization API routes.",
+    status: "completed",
+    priority: "High",
+    assignee: {
+      name: "Kavana TS",
+      avatar: "KT",
+      role: "Security Engineer",
+    },
+    dueDate: "Dec 04, 2026",
+    subtasks: [
+      { id: "s1", title: "Guard createSupabaseAdminClient() configuration", completed: true },
+      { id: "s2", title: "Return explicit 500 diagnostic message in DELETE route", completed: true },
+    ],
+    comments: [
+      {
+        id: "c1",
+        author: "Kavana TS",
+        avatar: "KT",
+        timestamp: "Dec 04, 2:15 PM",
+        text: "Verified Service Role checks in /api/organizations/[id] and documented .env.local setup.",
+      },
+    ],
+  },
+  {
+    id: "FEAT-SA",
+    title: "Super Admin – Delete Organization with Auth & DB Cleanup",
+    description:
+      "Add permanent tenant deletion in the Super Admin directory with confirmation modal, Supabase Auth user removal, login_credentials cleanup, and Super Admin protection.",
+    status: "completed",
+    priority: "High",
     assignee: {
       name: "gk Mahalakshmi",
       avatar: "GM",
@@ -291,69 +359,105 @@ const INITIAL_TASKS: Task[] = [
     },
     dueDate: "Dec 05, 2026",
     subtasks: [
-      { id: "s1", title: "Configure allowed MIME types for PNG, JPEG, WebP, PDF", completed: false },
-      { id: "s2", title: "Build drag-and-drop file upload zone", completed: false },
-      { id: "s3", title: "Implement file preview modal and download links", completed: false },
+      { id: "s1", title: "Build Delete confirmation modal on /superadmin/add-organization", completed: true },
+      { id: "s2", title: "Delete Auth user, login_credentials, and organizations row", completed: true },
+      { id: "s3", title: "Block deletion of protected Super Admin accounts", completed: true },
+    ],
+    comments: [
+      {
+        id: "c1",
+        author: "gk Mahalakshmi",
+        avatar: "GM",
+        timestamp: "Dec 05, 11:45 AM",
+        text: "End-to-end tenant deletion verified across Auth and PostgreSQL triggers.",
+      },
+    ],
+  },
+  {
+    id: "TASK-1.1.1",
+    title: "[Task 1.1.1] Design System & Reusable UI Component Library (Figma)",
+    description:
+      "Establish TravLume brand tokens (#243354 Slate Blue, #D9B68F Sand/Tan), typography scale, badges, inputs, and core UI primitives in Figma.",
+    status: "completed",
+    priority: "Medium",
+    assignee: {
+      name: "Kavana TS",
+      avatar: "KT",
+      role: "Security Engineer",
+    },
+    dueDate: "Nov 29, 2026",
+    subtasks: [
+      { id: "s1", title: "Define Slate Blue & Sand/Tan color variables", completed: true },
+      { id: "s2", title: "Build reusable priority, role, and presence badges", completed: true },
     ],
     comments: [],
   },
   {
-    id: "LUME-108",
-    title: "End-to-End Chat Encryption & Message History",
+    id: "TASK-1.1.3",
+    title: "[Task 1.1.3] Communication & Collaboration Screens — Chat, Teams, Files, Jitsi Meet & Calendar (Figma)",
     description:
-      "Client-side key exchange and message payload encryption for 1:1 direct messages and private team channels.",
-    status: "to_do",
+      "Design high-fidelity workspace collaboration views covering 1:1 chat, team channels, shared files hub, Jitsi Meet conferencing dock, and sprint calendar.",
+    status: "completed",
+    priority: "Medium",
+    assignee: {
+      name: "Arya Kanduri",
+      avatar: "AK",
+      role: "UI/UX Lead",
+    },
+    dueDate: "Dec 01, 2026",
+    subtasks: [
+      { id: "s1", title: "Design chat threads & Teams channel layouts", completed: true },
+      { id: "s2", title: "Design shared files hub & Jitsi Meet call stage", completed: true },
+      { id: "s3", title: "Design sprint calendar & schedule sidebar", completed: true },
+    ],
+    comments: [],
+  },
+  {
+    id: "TASK-1.1.2",
+    title: "[Task 1.1.2] Workspace Shell, RBAC & Org Admin Screens (Figma)",
+    description:
+      "Design the persistent workspace navigation shell, role-based access control states, employee directory, and Org Admin settings screens in Figma.",
+    status: "completed",
+    priority: "Medium",
+    assignee: {
+      name: "gk Mahalakshmi",
+      avatar: "GM",
+      role: "Product Operations",
+    },
+    dueDate: "Nov 30, 2026",
+    subtasks: [
+      { id: "s1", title: "Create workspace top navbar & collapsible sidebar frame", completed: true },
+      { id: "s2", title: "Design Org Admin member table & domain allowlist UI", completed: true },
+    ],
+    comments: [],
+  },
+  {
+    id: "TICKET-1.2",
+    title: "Ticket 1.2 — Workspace Navigation Shell & Live Presence Tracking",
+    description:
+      "Implement shared workspace navigation shell with Supabase Realtime presence broadcast, 30-second heartbeat, and multi-tenant RLS isolation.",
+    status: "completed",
     priority: "High",
     assignee: {
       name: "Kavana TS",
       avatar: "KT",
       role: "Security Engineer",
     },
-    dueDate: "Dec 06, 2026",
+    dueDate: "Dec 02, 2026",
     subtasks: [
-      { id: "s1", title: "WebCrypto AES-GCM 256-bit key pair generation", completed: false },
-      { id: "s2", title: "Message payload envelope encryption", completed: false },
-      { id: "s3", title: "IndexedDB client cache for local decryption keys", completed: false },
+      { id: "s1", title: "Build WorkspaceSidebar, OrganizationHeader & PresenceBadge", completed: true },
+      { id: "s2", title: "Create public.user_presence table with strict tenant RLS", completed: true },
+      { id: "s3", title: "Verify Realtime presence updates across browser tabs", completed: true },
     ],
-    comments: [],
-  },
-  {
-    id: "LUME-109",
-    title: "Calendar Sprint Events & Google Cal Sync",
-    description:
-      "Sync sprint deadlines, team meetings, and scheduled code reviews into unified workspace calendar view.",
-    status: "not_started",
-    priority: "Low",
-    assignee: {
-      name: "gk Mahalakshmi",
-      avatar: "GM",
-      role: "Product Operations",
-    },
-    dueDate: "Dec 08, 2026",
-    subtasks: [
-      { id: "s1", title: "Sprint event timeline visualizer component", completed: false },
-      { id: "s2", title: "iCal / Google Calendar subscribe feed URL", completed: false },
+    comments: [
+      {
+        id: "c1",
+        author: "Kavana TS",
+        avatar: "KT",
+        timestamp: "Dec 02, 5:40 PM",
+        text: "Realtime presence and WorkspaceShell merged cleanly into Develop.",
+      },
     ],
-    comments: [],
-  },
-  {
-    id: "LUME-110",
-    title: "Mobile React Native Native Push Notifications",
-    description:
-      "Integrate Expo push tokens with Supabase webhook edge functions for background message alerts.",
-    status: "not_started",
-    priority: "Low",
-    assignee: {
-      name: "Gagan A",
-      avatar: "GA",
-      role: "Full-Stack Engineer",
-    },
-    dueDate: "Dec 10, 2026",
-    subtasks: [
-      { id: "s1", title: "Register Expo push token on mobile auth", completed: false },
-      { id: "s2", title: "Configure APNs & FCM certificates", completed: false },
-    ],
-    comments: [],
   },
 ];
 
@@ -396,9 +500,9 @@ const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   {
     id: "notif-4",
     type: "assignment",
-    title: "gk Mahalakshmi assigned you to Ticket 1.1.4 — Kanban Board",
+    title: "gk Mahalakshmi assigned you to Task 1.1.4 — Kanban Board",
     description:
-      "Assigned high-priority ticket LUME-104: Kanban Board Prototype & Figma Export to you.",
+      "Assigned high-priority ticket TASK-1.1.4: Kanban Task Board, Notifications, Global Search & Clickable Prototype (Figma) to you.",
     timestamp: "1h ago",
     sender: "gk Mahalakshmi",
     unread: true,
@@ -420,34 +524,13 @@ const SEARCH_RESULTS: SearchResultItem[] = [
     subtitle: "Supabase RLS policies are locked down for org_admin and members",
     badge: "34m ago",
   },
-  {
-    id: "e-1",
-    category: "Employees",
-    title: "Gagan A",
-    subtitle: "Full-Stack Engineer • Available",
-    badge: "Online",
-  },
-  {
-    id: "e-2",
-    category: "Employees",
-    title: "Arya Kanduri",
-    subtitle: "UI/UX Design Lead • In Meeting",
-    badge: "In Meeting",
-  },
-  {
-    id: "e-3",
-    category: "Employees",
-    title: "Kavana TS",
-    subtitle: "Security Engineer • Available",
-    badge: "Online",
-  },
-  {
-    id: "e-4",
-    category: "Employees",
-    title: "gk Mahalakshmi",
-    subtitle: "Product Operations • Busy",
-    badge: "Busy",
-  },
+  ...TEAM_MEMBERS.map((member, index) => ({
+    id: `e-${index + 1}`,
+    category: "Employees" as const,
+    title: member.name,
+    subtitle: `${member.role} • ${member.presenceLabel}`,
+    badge: member.badge,
+  })),
   {
     id: "c-1",
     category: "Teams/Channels",
@@ -493,34 +576,42 @@ const SEARCH_RESULTS: SearchResultItem[] = [
   {
     id: "t-1",
     category: "Tasks",
-    title: "LUME-104: Ticket 1.1.4 — Kanban Board Prototype & Figma Export",
+    title: "TASK-1.1.4: [Task 1.1.4] Kanban Task Board, Notifications, Global Search & Clickable Prototype (Figma)",
     subtitle: "In Progress • Assignee: Gagan A • High Priority",
     badge: "High",
-    taskId: "LUME-104",
+    taskId: "TASK-1.1.4",
   },
   {
     id: "t-2",
     category: "Tasks",
-    title: "LUME-101: Supabase Schema Migration & RLS Security Policies",
-    subtitle: "Completed • Assignee: Kavana TS • High Priority",
+    title: "TICKET-1.5: Ticket 1.5 — Subscription & Administration Management",
+    subtitle: "In Progress • Assignee: Arya Kanduri • High Priority",
     badge: "High",
-    taskId: "LUME-101",
+    taskId: "TICKET-1.5",
   },
   {
     id: "t-3",
     category: "Tasks",
-    title: "LUME-103: Realtime Presence Heartbeat & Status Engine",
-    subtitle: "In Review • Assignee: Gagan A • High Priority",
+    title: "TICKET-1.4: Ticket 1.4 — Employee Profile & Organization Management",
+    subtitle: "In Review • Assignee: Kavana TS • High Priority",
     badge: "High",
-    taskId: "LUME-103",
+    taskId: "TICKET-1.4",
   },
   {
     id: "t-4",
     category: "Tasks",
-    title: "LUME-106: Jitsi Meet In-App Video Conferencing Dock",
-    subtitle: "In Progress • Assignee: Arya Kanduri • Medium Priority",
+    title: "TASK-1.1.1B: Design System & Reusable UI Component Library (Figma)",
+    subtitle: "To Do • Assignee: Sachinsomra • Medium Priority",
     badge: "Medium",
-    taskId: "LUME-106",
+    taskId: "TASK-1.1.1B",
+  },
+  {
+    id: "t-5",
+    category: "Tasks",
+    title: "SEC-001: Fix Critical Security Bug – Super Admin Login Accepts Any Wrong Password",
+    subtitle: "Completed • Assignee: Gagan A • High Priority",
+    badge: "High",
+    taskId: "SEC-001",
   },
   {
     id: "mt-1",
@@ -658,6 +749,16 @@ export default function TasksPrototypePage() {
   const [newTaskStatus, setNewTaskStatus] = useState<TaskStatus>("to_do");
   const [newTaskAssignee, setNewTaskAssignee] = useState("Gagan A");
 
+  // Drag-and-drop state
+  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    status: TaskStatus;
+    taskId?: string;
+    position?: "before" | "after";
+  } | null>(null);
+  const isDraggingRef = useRef(false);
+  const justDraggedRef = useRef(false);
+
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Unread notifications count
@@ -735,7 +836,174 @@ export default function TasksPrototypePage() {
     if (activeTask && activeTask.id === taskId) {
       setActiveTask((prev) => (prev ? { ...prev, status: newStatus } : null));
     }
-    setToastMessage(`Task ${taskId} moved to ${newStatus.replace("_", " ")}`);
+    const colLabel =
+      COLUMNS.find((c) => c.id === newStatus)?.label ||
+      newStatus.replace("_", " ");
+    setToastMessage(`Task ${taskId} moved to ${colLabel}`);
+  };
+
+  // Drag-and-drop handlers
+  const resetDragState = () => {
+    isDraggingRef.current = false;
+    setDraggedTaskId(null);
+    setDropTarget(null);
+    setTimeout(() => {
+      justDraggedRef.current = false;
+    }, 0);
+  };
+
+  const handleCardDragStart = (
+    e: React.DragEvent<HTMLDivElement>,
+    taskId: string
+  ) => {
+    isDraggingRef.current = true;
+    justDraggedRef.current = true;
+    setDraggedTaskId(taskId);
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", taskId);
+  };
+
+  const handleColumnDragOver = (
+    e: React.DragEvent<HTMLDivElement>,
+    status: TaskStatus
+  ) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    setDropTarget((prev) =>
+      prev && prev.status === status && !prev.taskId ? prev : { status }
+    );
+  };
+
+  const handleCardDragOver = (
+    e: React.DragEvent<HTMLDivElement>,
+    status: TaskStatus,
+    targetTaskId: string
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = "move";
+
+    if (draggedTaskId === targetTaskId) {
+      setDropTarget((prev) =>
+        prev && prev.status === status && !prev.taskId ? prev : { status }
+      );
+      return;
+    }
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const position: "before" | "after" =
+      e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+
+    setDropTarget((prev) => {
+      if (
+        prev &&
+        prev.status === status &&
+        prev.taskId === targetTaskId &&
+        prev.position === position
+      ) {
+        return prev;
+      }
+      return { status, taskId: targetTaskId, position };
+    });
+  };
+
+  const handleColumnDragLeave = (
+    e: React.DragEvent<HTMLDivElement>,
+    status: TaskStatus
+  ) => {
+    if (
+      e.relatedTarget &&
+      e.currentTarget.contains(e.relatedTarget as Node)
+    ) {
+      return;
+    }
+    setDropTarget((prev) => (prev?.status === status ? null : prev));
+  };
+
+  const handleDropOnBoard = (
+    e: React.DragEvent<HTMLDivElement>,
+    targetStatus: TaskStatus,
+    explicitTargetTaskId?: string
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const activeDraggedId =
+      draggedTaskId || e.dataTransfer.getData("text/plain");
+    if (!activeDraggedId) {
+      resetDragState();
+      return;
+    }
+
+    const targetTaskId =
+      explicitTargetTaskId ??
+      (dropTarget?.status === targetStatus ? dropTarget.taskId : undefined);
+    const position =
+      dropTarget?.status === targetStatus &&
+      dropTarget.taskId === targetTaskId
+        ? dropTarget.position || "before"
+        : "before";
+
+    const sourceTask = tasks.find((t) => t.id === activeDraggedId);
+    if (!sourceTask) {
+      resetDragState();
+      return;
+    }
+
+    const statusChanged = sourceTask.status !== targetStatus;
+
+    setTasks((prev) => {
+      const dragged = prev.find((t) => t.id === activeDraggedId);
+      if (!dragged) return prev;
+
+      const withoutDragged = prev.filter((t) => t.id !== activeDraggedId);
+      const updatedTask: Task = { ...dragged, status: targetStatus };
+
+      if (targetTaskId && targetTaskId !== activeDraggedId) {
+        const targetIndex = withoutDragged.findIndex(
+          (t) => t.id === targetTaskId
+        );
+        if (targetIndex !== -1) {
+          const insertIndex =
+            position === "after" ? targetIndex + 1 : targetIndex;
+          const next = [...withoutDragged];
+          next.splice(insertIndex, 0, updatedTask);
+          return next;
+        }
+      }
+
+      // Dropped on empty area of column or column header -> append after last task in targetStatus
+      let lastColIndex = -1;
+      for (let i = withoutDragged.length - 1; i >= 0; i--) {
+        if (withoutDragged[i].status === targetStatus) {
+          lastColIndex = i;
+          break;
+        }
+      }
+
+      if (lastColIndex !== -1) {
+        const next = [...withoutDragged];
+        next.splice(lastColIndex + 1, 0, updatedTask);
+        return next;
+      }
+
+      return [...withoutDragged, updatedTask];
+    });
+
+    if (activeTask && activeTask.id === activeDraggedId) {
+      setActiveTask((prev) =>
+        prev ? { ...prev, status: targetStatus } : null
+      );
+    }
+
+    if (statusChanged) {
+      const colLabel =
+        COLUMNS.find((c) => c.id === targetStatus)?.label ||
+        targetStatus.replace("_", " ");
+      setToastMessage(`Task ${activeDraggedId} moved to ${colLabel}`);
+    }
+
+    resetDragState();
   };
 
   // Handle Add Comment
@@ -771,12 +1039,9 @@ export default function TasksPrototypePage() {
     e.preventDefault();
     if (!newTaskTitle.trim()) return;
 
-    const avatarMap: Record<string, string> = {
-      "Gagan A": "GA",
-      "Arya Kanduri": "AK",
-      "Kavana TS": "KT",
-      "gk Mahalakshmi": "GM",
-    };
+    const selectedMember = TEAM_MEMBERS.find(
+      (m) => m.name === newTaskAssignee
+    );
 
     const newTask: Task = {
       id: `LUME-${100 + tasks.length + 1}`,
@@ -786,8 +1051,8 @@ export default function TasksPrototypePage() {
       priority: newTaskPriority,
       assignee: {
         name: newTaskAssignee,
-        avatar: avatarMap[newTaskAssignee] || "TL",
-        role: "Team Member",
+        avatar: selectedMember?.avatar || "TL",
+        role: selectedMember?.role || "Team Member",
       },
       dueDate: "Dec 12, 2026",
       subtasks: [
@@ -1062,6 +1327,8 @@ export default function TasksPrototypePage() {
      ========================================================================= */
 
   const renderKanbanBoard = (onTaskClick?: (task: Task) => void) => {
+    const isInteractiveBoard = Boolean(onTaskClick);
+
     return (
       <div className="flex-1 flex flex-col min-w-0 bg-[#F8FAFC] overflow-hidden">
         {/* Board Subheader: Title, Filter Pills, and + New Task button */}
@@ -1074,7 +1341,7 @@ export default function TasksPrototypePage() {
               </span>
             </div>
             <p className="text-xs text-[#64748B] mt-0.5">
-              10 cards • High-priority roadmap tracking for TravLume Connect
+              {filteredTasks.length} {filteredTasks.length === 1 ? "card" : "cards"} • High-priority roadmap tracking for TravLume Connect
             </p>
           </div>
 
@@ -1090,10 +1357,11 @@ export default function TasksPrototypePage() {
                 aria-label="Filter by Assignee"
               >
                 <option value="All">All Assignees</option>
-                <option value="Gagan A">Gagan A</option>
-                <option value="Arya Kanduri">Arya Kanduri</option>
-                <option value="Kavana TS">Kavana TS</option>
-                <option value="gk Mahalakshmi">gk Mahalakshmi</option>
+                {TEAM_MEMBERS.map((member) => (
+                  <option key={member.name} value={member.name}>
+                    {member.name}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -1130,10 +1398,34 @@ export default function TasksPrototypePage() {
           <div className="flex gap-4 min-w-[1100px] h-full items-start">
             {COLUMNS.map((col) => {
               const colTasks = filteredTasks.filter((t) => t.status === col.id);
+              const isColumnDropActive =
+                isInteractiveBoard &&
+                draggedTaskId !== null &&
+                dropTarget?.status === col.id;
+
               return (
                 <div
                   key={col.id}
-                  className="w-72 flex-shrink-0 flex flex-col max-h-full bg-[#F1F5F9]/80 rounded-2xl border border-[#E2E8F0] p-3 shadow-2xs"
+                  onDragOver={
+                    isInteractiveBoard
+                      ? (e) => handleColumnDragOver(e, col.id)
+                      : undefined
+                  }
+                  onDragLeave={
+                    isInteractiveBoard
+                      ? (e) => handleColumnDragLeave(e, col.id)
+                      : undefined
+                  }
+                  onDrop={
+                    isInteractiveBoard
+                      ? (e) => handleDropOnBoard(e, col.id)
+                      : undefined
+                  }
+                  className={`w-72 flex-shrink-0 flex flex-col max-h-full rounded-2xl p-3 shadow-2xs transition-colors ${
+                    isColumnDropActive
+                      ? "bg-[#F5EBE0]/75 border-2 border-dashed border-[#D9B68F] ring-2 ring-[#243354]/10"
+                      : "bg-[#F1F5F9]/80 border border-[#E2E8F0]"
+                  }`}
                 >
                   {/* Column Header */}
                   <div className="flex items-center justify-between pb-3 px-1 border-b border-[#E2E8F0]">
@@ -1159,56 +1451,130 @@ export default function TasksPrototypePage() {
                   </div>
 
                   {/* Cards Stack */}
-                  <div className="flex-1 overflow-y-auto pt-3 flex flex-col gap-3 pr-0.5">
+                  <div className="flex-1 overflow-y-auto pt-3 flex flex-col gap-3 pr-0.5 min-h-[140px]">
                     {colTasks.length === 0 ? (
-                      <div className="py-8 text-center text-xs text-[#94A3B8] border border-dashed border-[#CBD5E1] rounded-xl">
-                        No tasks in {col.label}
+                      <div
+                        className={`py-10 px-4 text-center text-xs rounded-xl border-2 border-dashed flex flex-col items-center justify-center gap-1 transition-colors ${
+                          isColumnDropActive
+                            ? "border-[#243354]/60 bg-[#D9B68F]/20 text-[#243354] font-semibold"
+                            : "border-[#CBD5E1] text-[#94A3B8]"
+                        }`}
+                      >
+                        <span>
+                          {isColumnDropActive
+                            ? `Drop card into ${col.label}`
+                            : `No tasks in ${col.label}`}
+                        </span>
+                        {!isColumnDropActive && isInteractiveBoard && (
+                          <span className="text-[11px] text-[#94A3B8]/80">
+                            Drag a task card here
+                          </span>
+                        )}
                       </div>
                     ) : (
-                      colTasks.map((task) => (
-                        <div
-                          key={task.id}
-                          onClick={() => {
-                            if (onTaskClick) onTaskClick(task);
-                            else setActiveTask(task);
-                          }}
-                          className="group p-3.5 bg-white rounded-xl border border-[#E2E8F0] hover:border-[#D9B68F] hover:shadow-md transition-all cursor-pointer flex flex-col gap-2.5 relative"
-                        >
-                          {/* Top: Task ID + Priority Badge */}
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-mono font-bold text-[#64748B]">
-                              {task.id}
-                            </span>
-                            <PriorityBadge priority={task.priority} />
-                          </div>
+                      colTasks.map((task) => {
+                        const isDragged =
+                          isInteractiveBoard && draggedTaskId === task.id;
+                        const isDropBefore =
+                          isInteractiveBoard &&
+                          draggedTaskId !== null &&
+                          draggedTaskId !== task.id &&
+                          dropTarget?.status === col.id &&
+                          dropTarget?.taskId === task.id &&
+                          dropTarget?.position === "before";
+                        const isDropAfter =
+                          isInteractiveBoard &&
+                          draggedTaskId !== null &&
+                          draggedTaskId !== task.id &&
+                          dropTarget?.status === col.id &&
+                          dropTarget?.taskId === task.id &&
+                          dropTarget?.position === "after";
 
-                          {/* Task Title */}
-                          <h3 className="text-xs font-bold text-[#243354] leading-snug group-hover:text-[#1b2742] transition-colors line-clamp-2">
-                            {task.title}
-                          </h3>
+                        return (
+                          <div key={task.id} className="relative flex flex-col">
+                            {isDropBefore && (
+                              <div className="h-1 rounded-full bg-[#D9B68F] border border-[#243354]/40 mb-2 transition-all" />
+                            )}
+                            <div
+                              draggable={isInteractiveBoard}
+                              onDragStart={
+                                isInteractiveBoard
+                                  ? (e) => handleCardDragStart(e, task.id)
+                                  : undefined
+                              }
+                              onDragOver={
+                                isInteractiveBoard
+                                  ? (e) => handleCardDragOver(e, col.id, task.id)
+                                  : undefined
+                              }
+                              onDrop={
+                                isInteractiveBoard
+                                  ? (e) => handleDropOnBoard(e, col.id, task.id)
+                                  : undefined
+                              }
+                              onDragEnd={
+                                isInteractiveBoard ? resetDragState : undefined
+                              }
+                              onClick={() => {
+                                if (
+                                  isDraggingRef.current ||
+                                  justDraggedRef.current
+                                ) {
+                                  return;
+                                }
+                                if (onTaskClick) onTaskClick(task);
+                                else setActiveTask(task);
+                              }}
+                              className={`group p-3.5 bg-white rounded-xl border transition-all flex flex-col gap-2.5 relative ${
+                                isInteractiveBoard
+                                  ? "cursor-grab active:cursor-grabbing"
+                                  : "cursor-pointer"
+                              } ${
+                                isDragged
+                                  ? "opacity-50 border-[#D9B68F] shadow-lg ring-2 ring-[#D9B68F]/50"
+                                  : "border-[#E2E8F0] hover:border-[#D9B68F] hover:shadow-md"
+                              }`}
+                            >
+                              {/* Top: Task ID + Priority Badge */}
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-mono font-bold text-[#64748B]">
+                                  {task.id}
+                                </span>
+                                <PriorityBadge priority={task.priority} />
+                              </div>
 
-                          {/* Subtask completion counter */}
-                          {task.subtasks.length > 0 && (
-                            <div className="flex items-center gap-1.5 text-[10px] font-medium text-[#64748B]">
-                              <CheckSquare className="w-3 h-3 text-[#D9B68F]" />
-                              <span>
-                                {task.subtasks.filter((s) => s.completed).length}/
-                                {task.subtasks.length} subtasks
-                              </span>
+                              {/* Task Title */}
+                              <h3 className="text-xs font-bold text-[#243354] leading-snug group-hover:text-[#1b2742] transition-colors line-clamp-2">
+                                {task.title}
+                              </h3>
+
+                              {/* Subtask completion counter */}
+                              {task.subtasks.length > 0 && (
+                                <div className="flex items-center gap-1.5 text-[10px] font-medium text-[#64748B]">
+                                  <CheckSquare className="w-3 h-3 text-[#D9B68F]" />
+                                  <span>
+                                    {task.subtasks.filter((s) => s.completed).length}/
+                                    {task.subtasks.length} subtasks
+                                  </span>
+                                </div>
+                              )}
+
+                              {/* Bottom Badges: Assignee & Due Date */}
+                              <div className="pt-2 border-t border-[#F1F5F9] flex items-center justify-between gap-2">
+                                <AssigneeBadge assignee={task.assignee} />
+
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#64748B]">
+                                  <Calendar className="w-3 h-3 text-[#64748B]" />
+                                  {task.dueDate}
+                                </span>
+                              </div>
                             </div>
-                          )}
-
-                          {/* Bottom Badges: Assignee & Due Date */}
-                          <div className="pt-2 border-t border-[#F1F5F9] flex items-center justify-between gap-2">
-                            <AssigneeBadge assignee={task.assignee} />
-
-                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#64748B]">
-                              <Calendar className="w-3 h-3 text-[#64748B]" />
-                              {task.dueDate}
-                            </span>
+                            {isDropAfter && (
+                              <div className="h-1 rounded-full bg-[#D9B68F] border border-[#243354]/40 mt-2 transition-all" />
+                            )}
                           </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 </div>
@@ -1794,10 +2160,11 @@ export default function TasksPrototypePage() {
                   onChange={(e) => setNewTaskAssignee(e.target.value)}
                   className="px-3 py-2 rounded-xl text-xs bg-[#F8FAFC] border border-[#E2E8F0] text-[#243354] focus:outline-hidden focus:border-[#D9B68F]"
                 >
-                  <option value="Gagan A">Gagan A</option>
-                  <option value="Arya Kanduri">Arya Kanduri</option>
-                  <option value="Kavana TS">Kavana TS</option>
-                  <option value="gk Mahalakshmi">gk Mahalakshmi</option>
+                  {TEAM_MEMBERS.map((member) => (
+                    <option key={member.name} value={member.name}>
+                      {member.name}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -1843,7 +2210,18 @@ export default function TasksPrototypePage() {
      ========================================================================= */
 
   if (figmaExportMode) {
-    const sampleModalTask = tasks.find((t) => t.id === "LUME-104") || tasks[0];
+    const sampleModalTask = tasks.find((t) => t.id === "TASK-1.1.4") || tasks[0];
+    const sampleModalStatusLabel =
+      COLUMNS.find((c) => c.id === sampleModalTask.status)?.label ||
+      sampleModalTask.status;
+    const sampleCompletedCount = sampleModalTask.subtasks.filter(
+      (st) => st.completed
+    ).length;
+    const sampleSubtaskTotal = sampleModalTask.subtasks.length;
+    const sampleCompletionPct =
+      sampleSubtaskTotal > 0
+        ? Math.round((sampleCompletedCount / sampleSubtaskTotal) * 100)
+        : 0;
 
     return (
       <div className="min-h-screen bg-[#0F172A] text-white p-8 flex flex-col items-center gap-12 font-sans select-none">
@@ -1958,7 +2336,7 @@ export default function TasksPrototypePage() {
                         {sampleModalTask.title}
                       </h2>
                       <span className="px-2.5 py-1 rounded-xl text-xs font-bold bg-[#F5EBE0] text-[#243354] border border-[#D9B68F]">
-                        In Progress
+                        {sampleModalStatusLabel}
                       </span>
                     </div>
 
@@ -1995,28 +2373,33 @@ export default function TasksPrototypePage() {
                   <div className="flex flex-col gap-2">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-[#243354]">
-                        Subtask Checklist (4/5)
+                        Subtask Checklist ({sampleCompletedCount}/{sampleSubtaskTotal})
                       </span>
-                      <span className="text-[11px] font-medium text-[#64748B]">80% complete</span>
+                      <span className="text-[11px] font-medium text-[#64748B]">
+                        {sampleCompletionPct}% complete
+                      </span>
                     </div>
                     <div className="w-full h-1.5 bg-[#E2E8F0] rounded-full overflow-hidden">
-                      <div className="h-full bg-[#D9B68F] w-[80%]" />
+                      <div
+                        className="h-full bg-[#D9B68F]"
+                        style={{ width: `${sampleCompletionPct}%` }}
+                      />
                     </div>
                     <div className="flex flex-col gap-1.5 pt-1">
-                      {sampleModalTask.subtasks.map((st, idx) => (
+                      {sampleModalTask.subtasks.map((st) => (
                         <div
                           key={st.id}
                           className="flex items-center gap-2.5 p-2 rounded-lg bg-[#F8FAFC]"
                         >
                           <input
                             type="checkbox"
-                            checked={idx < 4}
+                            checked={st.completed}
                             readOnly
                             className="w-4 h-4 rounded text-[#243354] accent-[#243354]"
                           />
                           <span
                             className={`text-xs ${
-                              idx < 4
+                              st.completed
                                 ? "line-through text-[#94A3B8]"
                                 : "text-[#243354] font-medium"
                             }`}

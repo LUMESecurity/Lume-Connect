@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import {
   createSupabaseAdminClient,
   findAuthUserByEmail,
-  SUPER_ADMIN_EMAIL,
+  isSuperAdminEmail,
   verifySuperAdminSession,
 } from "@/lib/supabase/server";
 
@@ -65,7 +65,7 @@ export async function DELETE(
 
     // 5. Block deleting Super Admin account or any row with role = super_admin
     const targetEmail = (org.email as string | undefined)?.trim().toLowerCase() || "";
-    if (org.role === "super_admin" || targetEmail === SUPER_ADMIN_EMAIL) {
+    if (org.role === "super_admin" || isSuperAdminEmail(targetEmail)) {
       return NextResponse.json(
         { error: "Forbidden: The Super Admin account cannot be deleted." },
         { status: 403 }
@@ -79,7 +79,7 @@ export async function DELETE(
     if (!authUserId && targetEmail) {
       const authUser = await findAuthUserByEmail(supabaseAdmin, targetEmail);
       if (authUser) {
-        if (authUser.email?.toLowerCase() === SUPER_ADMIN_EMAIL) {
+        if (isSuperAdminEmail(authUser.email)) {
           return NextResponse.json(
             { error: "Forbidden: The Super Admin account cannot be deleted." },
             { status: 403 }

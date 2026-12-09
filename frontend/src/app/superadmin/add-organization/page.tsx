@@ -70,9 +70,13 @@ export default function AddOrganizationPage() {
     try {
       const data = await listOrganizations();
       setOrganizations(data);
-    } catch (err) {
+    } catch (err: unknown) {
       console.error("Failed to load organizations:", err);
-      setDirectoryError("Failed to refresh organizations directory.");
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Failed to refresh organizations directory.";
+      setDirectoryError(msg);
     } finally {
       setLoadingList(false);
     }
@@ -170,12 +174,42 @@ export default function AddOrganizationPage() {
         return;
       }
 
+      // Immediately prepend the newly created organization into directory state
+      setOrganizations((prev) => [
+        data,
+        ...prev.filter(
+          (org) =>
+            org.id !== data.id &&
+            org.email.toLowerCase() !== data.email.toLowerCase()
+        ),
+      ]);
       setSuccessOrg(data);
       setOrgName("");
       setOrgEmail("");
       setOrgPassword("");
 
-      await loadOrganizations();
+      // Immediately re-fetch from server so directory reflects persisted DB state
+      try {
+        const refreshed = await listOrganizations();
+        setDirectoryError(null);
+        setOrganizations((prev) => {
+          if (refreshed.length === 0) {
+            return prev;
+          }
+          const hasCreated = refreshed.some(
+            (org) =>
+              org.id === data.id ||
+              org.email.toLowerCase() === data.email.toLowerCase()
+          );
+          return hasCreated ? refreshed : [data, ...refreshed];
+        });
+      } catch (refreshErr: unknown) {
+        const refreshMsg =
+          refreshErr instanceof Error
+            ? refreshErr.message
+            : "Organization was created, but failed to refresh organizations directory.";
+        setDirectoryError(refreshMsg);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "An unexpected error occurred.";
       setFormError(msg);
@@ -193,10 +227,12 @@ export default function AddOrganizationPage() {
   };
 
   const handleOpenDeleteModal = (org: Organization) => {
+    const emailLower = org.email.toLowerCase();
     if (
       !canDeleteOrgs ||
       org.role === "super_admin" ||
-      org.email.toLowerCase() === "admin@lumeconnect.com"
+      emailLower === "admin@lumeconnect.com" ||
+      emailLower === "admin@lumeconnect.in"
     ) {
       return;
     }
@@ -618,9 +654,11 @@ export default function AddOrganizationPage() {
                 <div className="divide-y divide-slate-100">
                   {filteredOrgs.map((org) => {
                     const initial = org.name.charAt(0).toUpperCase();
+                    const emailLower = org.email.toLowerCase();
                     const isProtectedSuperAdmin =
                       org.role === "super_admin" ||
-                      org.email.toLowerCase() === "admin@lumeconnect.com";
+                      emailLower === "admin@lumeconnect.com" ||
+                      emailLower === "admin@lumeconnect.in";
                     const showDeleteButton = canDeleteOrgs && !isProtectedSuperAdmin;
 
                     return (

@@ -96,7 +96,11 @@ export async function middleware(request: NextRequest) {
     // Live active member status verification:
     // If the employee's status was changed to 'deactivated' on the server,
     // immediately log them out on this next request.
-    if (sessionEmail && sessionEmail !== "admin@lumeconnect.com") {
+    if (
+      sessionEmail &&
+      sessionEmail.toLowerCase() !== "admin@lumeconnect.com" &&
+      sessionEmail.toLowerCase() !== "admin@lumeconnect.in"
+    ) {
       try {
         const { url, key } = getSupabaseEndpoint();
         if (url && !url.includes("placeholder")) {

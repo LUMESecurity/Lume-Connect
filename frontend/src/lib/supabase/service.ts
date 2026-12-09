@@ -138,7 +138,8 @@ export async function loginUser(email: string, password: string): Promise<{
 
   // 4. Default Super Admin fallback
   if (
-    trimmedEmail.toLowerCase() === "admin@lumeconnect.com" &&
+    (trimmedEmail.toLowerCase() === "admin@lumeconnect.com" ||
+      trimmedEmail.toLowerCase() === "admin@lumeconnect.in") &&
     password === "admin123"
   ) {
     const superAdmin: AuthUser = {
@@ -295,8 +296,8 @@ export async function addOrganization(
       }),
     });
 
-    const json = await res.json();
-    if (res.ok && json.data) {
+    const json = await res.json().catch(() => null);
+    if (res.ok && json?.data) {
       const savedOrg = json.data as Organization;
       storeLocalOrganization(savedOrg);
       return { data: savedOrg, error: null };
@@ -304,13 +305,22 @@ export async function addOrganization(
 
     return {
       data: null,
-      error: json.error || "Failed to save organization to database.",
+      error:
+        json?.error ||
+        `Failed to save organization to database (HTTP ${res.status}).`,
     };
   } catch (apiErr) {
+    if (isSupabaseConfigured()) {
+      const msg =
+        apiErr instanceof Error
+          ? apiErr.message
+          : "Network error saving organization to database.";
+      return { data: null, error: msg };
+    }
     console.warn("API route exception, falling back:", apiErr);
   }
 
-  // Fallback local save if offline
+  // Fallback local save only when Supabase is not configured (offline demo mode)
   const newOrg: Organization = {
     id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `org-${Date.now()}`,
     name: trimmedName,
@@ -389,34 +399,18 @@ function storeLocalOrganization(newOrg: Organization) {
 }
 
 export async function listOrganizations(): Promise<Organization[]> {
-  // 1. Fetch real organizations directly from Supabase via server API
-  try {
-    const res = await fetch("/api/organizations");
-    if (res.ok) {
-      const json = await res.json();
-      if (Array.isArray(json.data)) {
-        return json.data as Organization[];
-      }
-    }
-  } catch {
-    // ignore
+  // 1. Fetch real organizations directly from Supabase via server API (uses Service Role client)
+  const res = await fetch("/api/organizations", { cache: "no-store" });
+  const json = await res.json().catch(() => null);
+
+  if (!res.ok) {
+    throw new Error(
+      json?.error || `Failed to load organizations directory (HTTP ${res.status}).`
+    );
   }
 
-  // 2. Direct client query to Supabase
-  if (isSupabaseConfigured()) {
-    try {
-      const supabase = createClient();
-      const { data, error } = await supabase
-        .from("organizations")
-        .select("*")
-        .order("created_at", { ascending: false });
-
-      if (!error && data) {
-        return data as Organization[];
-      }
-    } catch {
-      // ignore
-    }
+  if (Array.isArray(json?.data)) {
+    return json.data as Organization[];
   }
 
   return [];

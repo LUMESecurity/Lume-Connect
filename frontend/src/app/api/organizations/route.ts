@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
 import {
   createSupabaseAdminClient,
-  createSupabaseServerClient,
   findAuthUserByEmail,
-  SUPER_ADMIN_EMAIL,
+  isSuperAdminEmail,
   verifySuperAdminSession,
 } from "@/lib/supabase/server";
 
@@ -19,19 +18,45 @@ export async function GET(request: Request) {
     }
 
     const supabaseAdmin = createSupabaseAdminClient();
-    const db = supabaseAdmin ?? (await createSupabaseServerClient());
+    if (!supabaseAdmin) {
+      console.error(
+        "[API GET /api/organizations] Missing SUPABASE_SERVICE_ROLE_KEY."
+      );
+      return NextResponse.json(
+        {
+          error:
+            "Server configuration error: SUPABASE_SERVICE_ROLE_KEY is required to list organizations.",
+          data: [],
+        },
+        { status: 500 }
+      );
+    }
 
-    const { data, error } = await db
+    const { data, error } = await supabaseAdmin
       .from("organizations")
       .select("id, name, email, role, created_at, updated_at")
-      .order("updated_at", { ascending: false });
+      .neq("role", "super_admin")
+      .order("created_at", { ascending: false });
 
     if (error) {
       console.error("[API GET /api/organizations] Supabase error:", error);
-      return NextResponse.json({ error: error.message, data: [] }, { status: 500 });
+      return NextResponse.json(
+        {
+          error: error.message,
+          details: error.details ?? null,
+          hint: error.hint ?? null,
+          code: error.code ?? null,
+          data: [],
+        },
+        { status: 500 }
+      );
     }
 
-    return NextResponse.json({ success: true, data: data || [] });
+    const organizations = (data || []).filter(
+      (org) => org.role !== "super_admin" && !isSuperAdminEmail(org.email)
+    );
+
+    return NextResponse.json({ success: true, data: organizations });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Failed to fetch organizations";
     console.error("[API GET /api/organizations] Exception:", msg);
@@ -71,7 +96,7 @@ export async function POST(request: Request) {
       );
     }
 
-    if (trimmedEmail === SUPER_ADMIN_EMAIL) {
+    if (isSuperAdminEmail(trimmedEmail)) {
       return NextResponse.json(
         { error: "Cannot provision a tenant using the Super Admin email." },
         { status: 400 }
@@ -79,15 +104,41 @@ export async function POST(request: Request) {
     }
 
     const supabaseAdmin = createSupabaseAdminClient();
-    const supabaseSSR = await createSupabaseServerClient();
-    const db = supabaseAdmin ?? supabaseSSR;
+    if (!supabaseAdmin) {
+      console.error(
+        "[API POST /api/organizations] Missing SUPABASE_SERVICE_ROLE_KEY."
+      );
+      return NextResponse.json(
+        {
+          error:
+            "Server configuration error: SUPABASE_SERVICE_ROLE_KEY is required to create organizations and provision Auth users.",
+        },
+        { status: 500 }
+      );
+    }
 
     // Prevent duplicate organization emails
-    const { data: existingOrg } = await db
+    const { data: existingOrg, error: lookupError } = await supabaseAdmin
       .from("organizations")
       .select("id")
       .ilike("email", trimmedEmail)
       .maybeSingle();
+
+    if (lookupError) {
+      console.error(
+        "[API POST /api/organizations] Duplicate check error:",
+        lookupError
+      );
+      return NextResponse.json(
+        {
+          error: `Failed to verify existing organizations: ${lookupError.message}`,
+          details: lookupError.details ?? null,
+          hint: lookupError.hint ?? null,
+          code: lookupError.code ?? null,
+        },
+        { status: 500 }
+      );
+    }
 
     if (existingOrg) {
       return NextResponse.json(
@@ -96,79 +147,70 @@ export async function POST(request: Request) {
       );
     }
 
-    // 1. Register Supabase Auth User (so organization can log in via Supabase Auth)
+    // 1. Register Supabase Auth User via Admin API (so organization can log in via Supabase Auth)
     let authUserId: string | undefined;
-    if (supabaseAdmin) {
-      const { data: createdAuth, error: createAuthError } =
-        await supabaseAdmin.auth.admin.createUser({
-          email: trimmedEmail,
-          password: orgPassword,
-          email_confirm: true,
-          user_metadata: {
-            role: "organization",
-            org_name: trimmedName,
-          },
-        });
+    let createdNewAuthUser = false;
 
-      if (createAuthError) {
-        const existingAuthUser = await findAuthUserByEmail(
-          supabaseAdmin,
-          trimmedEmail
-        );
-        if (existingAuthUser) {
-          const { data: updatedAuth, error: updateAuthError } =
-            await supabaseAdmin.auth.admin.updateUserById(existingAuthUser.id, {
-              password: orgPassword,
-              email_confirm: true,
-              user_metadata: {
-                role: "organization",
-                org_name: trimmedName,
-              },
-            });
+    const { data: createdAuth, error: createAuthError } =
+      await supabaseAdmin.auth.admin.createUser({
+        email: trimmedEmail,
+        password: orgPassword,
+        email_confirm: true,
+        user_metadata: {
+          role: "organization",
+          org_name: trimmedName,
+        },
+      });
 
-          if (updateAuthError) {
-            console.error(
-              "[API POST /api/organizations] Auth update error:",
-              updateAuthError
-            );
-            return NextResponse.json(
-              { error: updateAuthError.message },
-              { status: 500 }
-            );
-          }
-          authUserId = updatedAuth.user?.id || existingAuthUser.id;
-        } else {
-          console.error(
-            "[API POST /api/organizations] Auth create error:",
-            createAuthError
-          );
-          return NextResponse.json(
-            { error: createAuthError.message },
-            { status: 500 }
-          );
-        }
-      } else {
-        authUserId = createdAuth.user?.id;
-      }
-    } else {
-      try {
-        const { data: signupData } = await supabaseSSR.auth.signUp({
-          email: trimmedEmail,
-          password: orgPassword,
-          options: {
-            data: {
+    if (createAuthError) {
+      const existingAuthUser = await findAuthUserByEmail(
+        supabaseAdmin,
+        trimmedEmail
+      );
+      if (existingAuthUser) {
+        const { data: updatedAuth, error: updateAuthError } =
+          await supabaseAdmin.auth.admin.updateUserById(existingAuthUser.id, {
+            password: orgPassword,
+            email_confirm: true,
+            user_metadata: {
               role: "organization",
               org_name: trimmedName,
             },
+          });
+
+        if (updateAuthError) {
+          console.error(
+            "[API POST /api/organizations] Auth update error:",
+            updateAuthError
+          );
+          return NextResponse.json(
+            {
+              error: `Failed to update existing Supabase Auth user: ${updateAuthError.message}`,
+              code: updateAuthError.code ?? null,
+            },
+            { status: 500 }
+          );
+        }
+        authUserId = updatedAuth.user?.id || existingAuthUser.id;
+      } else {
+        console.error(
+          "[API POST /api/organizations] Auth create error:",
+          createAuthError
+        );
+        return NextResponse.json(
+          {
+            error: `Failed to create Supabase Auth user: ${createAuthError.message}`,
+            code: createAuthError.code ?? null,
           },
-        });
-        authUserId = signupData.user?.id;
-      } catch (e) {
-        console.warn("[API POST /api/organizations] Auth signup note:", e);
+          { status: 500 }
+        );
       }
+    } else {
+      authUserId = createdAuth.user?.id;
+      createdNewAuthUser = Boolean(authUserId);
     }
 
-    // 2. Insert record into Supabase organizations table
+    // 2. Insert record into public.organizations using Service Role client (bypasses RLS)
     const basePayload: Record<string, string> = {
       name: trimmedName,
       email: trimmedEmail,
@@ -180,7 +222,7 @@ export async function POST(request: Request) {
     let orgError = null;
 
     if (authUserId) {
-      const attemptWithUserId = await db
+      const attemptWithUserId = await supabaseAdmin
         .from("organizations")
         .insert([{ ...basePayload, user_id: authUserId }])
         .select("id, name, email, role, created_at, updated_at")
@@ -190,7 +232,7 @@ export async function POST(request: Request) {
         attemptWithUserId.error &&
         attemptWithUserId.error.message?.includes("user_id")
       ) {
-        const fallbackAttempt = await db
+        const fallbackAttempt = await supabaseAdmin
           .from("organizations")
           .insert([basePayload])
           .select("id, name, email, role, created_at, updated_at")
@@ -202,7 +244,7 @@ export async function POST(request: Request) {
         orgError = attemptWithUserId.error;
       }
     } else {
-      const attempt = await db
+      const attempt = await supabaseAdmin
         .from("organizations")
         .insert([basePayload])
         .select("id, name, email, role, created_at, updated_at")
@@ -211,18 +253,52 @@ export async function POST(request: Request) {
       orgError = attempt.error;
     }
 
-    if (orgError) {
+    if (orgError || !orgData) {
       console.error("[API POST /api/organizations] Table insert error:", orgError);
-      // Roll back orphaned auth user if table insert failed
-      if (supabaseAdmin && authUserId) {
-        await supabaseAdmin.auth.admin.deleteUser(authUserId).catch(() => {});
+
+      // Roll back orphaned Auth user if table insert failed
+      let cleanupError: string | null = null;
+      if (authUserId && createdNewAuthUser) {
+        const { error: deleteAuthErr } =
+          await supabaseAdmin.auth.admin.deleteUser(authUserId);
+        if (deleteAuthErr) {
+          cleanupError = deleteAuthErr.message;
+          console.error(
+            "[API POST /api/organizations] Orphaned auth user cleanup error:",
+            deleteAuthErr
+          );
+        }
       }
-      return NextResponse.json({ error: orgError.message }, { status: 500 });
+
+      const messageParts = [
+        `Failed to insert organization into public.organizations: ${
+          orgError?.message || "No record returned."
+        }`,
+      ];
+      if (orgError?.details) messageParts.push(`Details: ${orgError.details}`);
+      if (orgError?.hint) messageParts.push(`Hint: ${orgError.hint}`);
+      if (orgError?.code) messageParts.push(`Code: ${orgError.code}`);
+      if (cleanupError) {
+        messageParts.push(`Auth user cleanup error: ${cleanupError}`);
+      }
+
+      return NextResponse.json(
+        {
+          error: messageParts.join(" — "),
+          details: orgError?.details ?? null,
+          hint: orgError?.hint ?? null,
+          code: orgError?.code ?? null,
+          authUserCleanedUp: Boolean(
+            authUserId && createdNewAuthUser && !cleanupError
+          ),
+        },
+        { status: 500 }
+      );
     }
 
     // 3. Sync to dedicated login_credentials table if it exists
     try {
-      await db.from("login_credentials").upsert(
+      await supabaseAdmin.from("login_credentials").upsert(
         [
           {
             email: trimmedEmail,
