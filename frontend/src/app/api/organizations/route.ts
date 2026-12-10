@@ -6,6 +6,45 @@ import {
   verifySuperAdminSession,
 } from "@/lib/supabase/server";
 
+function formatErrorDetails(err: unknown, fallback: string): {
+  message: string;
+  cause: string | null;
+} {
+  if (!(err instanceof Error)) {
+    return { message: fallback, cause: null };
+  }
+
+  const rawCause = (err as Error & { cause?: unknown }).cause;
+  let causeText: string | null = null;
+
+  if (rawCause instanceof Error) {
+    const causeExtras = rawCause as Error & {
+      code?: string;
+      syscall?: string;
+      hostname?: string;
+      errno?: number | string;
+    };
+    const parts = [
+      causeExtras.code,
+      causeExtras.syscall,
+      causeExtras.hostname,
+      rawCause.message,
+    ].filter(Boolean);
+    causeText = parts.join(" ");
+  } else if (typeof rawCause === "string" && rawCause.trim()) {
+    causeText = rawCause.trim();
+  } else if (rawCause && typeof rawCause === "object") {
+    try {
+      causeText = JSON.stringify(rawCause);
+    } catch {
+      causeText = String(rawCause);
+    }
+  }
+
+  const message = causeText ? `${err.message} (${causeText})` : err.message;
+  return { message: message || fallback, cause: causeText };
+}
+
 // GET /api/organizations - Fetch all organizations (verified Super Admin only)
 export async function GET(request: Request) {
   try {
@@ -40,9 +79,12 @@ export async function GET(request: Request) {
 
     if (error) {
       console.error("[API GET /api/organizations] Supabase error:", error);
+      const errorMessage = error.details
+        ? `${error.message} (${error.details})`
+        : error.message;
       return NextResponse.json(
         {
-          error: error.message,
+          error: errorMessage,
           details: error.details ?? null,
           hint: error.hint ?? null,
           code: error.code ?? null,
@@ -58,9 +100,12 @@ export async function GET(request: Request) {
 
     return NextResponse.json({ success: true, data: organizations });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Failed to fetch organizations";
-    console.error("[API GET /api/organizations] Exception:", msg);
-    return NextResponse.json({ error: msg, data: [] }, { status: 500 });
+    const formatted = formatErrorDetails(err, "Failed to fetch organizations");
+    console.error("[API GET /api/organizations] Exception:", formatted.message);
+    return NextResponse.json(
+      { error: formatted.message, cause: formatted.cause, data: [] },
+      { status: 500 }
+    );
   }
 }
 
@@ -325,9 +370,11 @@ export async function POST(request: Request) {
       { status: 201 }
     );
   } catch (err: unknown) {
-    const msg =
-      err instanceof Error ? err.message : "Server error saving organization";
-    console.error("[API POST /api/organizations] Exception:", msg);
-    return NextResponse.json({ error: msg }, { status: 500 });
+    const formatted = formatErrorDetails(err, "Server error saving organization");
+    console.error("[API POST /api/organizations] Exception:", formatted.message);
+    return NextResponse.json(
+      { error: formatted.message, cause: formatted.cause },
+      { status: 500 }
+    );
   }
 }

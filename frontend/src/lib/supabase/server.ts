@@ -54,9 +54,14 @@ export function normalizeDomain(domain: string): string {
   return `@${trimmed}`;
 }
 
+function sanitizeEnvValue(value?: string): string {
+  if (!value) return "";
+  return value.replace(/\r/g, "").trim().replace(/^["']|["']$/g, "").trim();
+}
+
 function normalizeSupabaseUrl(url?: string): string {
-  if (!url) return DEFAULT_SUPABASE_URL;
-  const trimmed = url.trim();
+  const trimmed = sanitizeEnvValue(url);
+  if (!trimmed) return DEFAULT_SUPABASE_URL;
   const match = trimmed.match(/project\/([a-z0-9_-]+)/i);
   if (match && match[1]) {
     return `https://${match[1]}.supabase.co`;
@@ -65,7 +70,7 @@ function normalizeSupabaseUrl(url?: string): string {
 }
 
 export function getSupabaseUrl(): string {
-  const configured = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const configured = sanitizeEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL);
   if (
     !configured ||
     configured.includes("your-project.supabase.co") ||
@@ -78,9 +83,9 @@ export function getSupabaseUrl(): string {
 
 export function getSupabaseAnonKey(): string {
   const configured =
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY?.trim() ||
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim();
+    sanitizeEnvValue(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) ||
+    sanitizeEnvValue(process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY) ||
+    sanitizeEnvValue(process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY);
   if (!configured || configured === "your-anon-key-here" || configured === "placeholder-key") {
     return DEFAULT_SUPABASE_ANON_KEY;
   }
@@ -88,8 +93,12 @@ export function getSupabaseAnonKey(): string {
 }
 
 export function getServiceRoleKey(): string | null {
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const key = sanitizeEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
   if (!key || key === "your-service-role-key-here" || key.includes("<")) {
+    return null;
+  }
+  if (/\s/.test(key)) {
+    console.error("[Supabase] SUPABASE_SERVICE_ROLE_KEY contains internal whitespace and is invalid.");
     return null;
   }
   return key;
