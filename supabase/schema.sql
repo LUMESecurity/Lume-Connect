@@ -160,63 +160,77 @@ END
 $$;
 
 -- Storage RLS Policies for avatars and org-assets
+-- Note: On hosted Supabase, storage.objects is owned by supabase_storage_admin,
+-- so ALTER TABLE / POLICY statements on storage.objects may raise 42501 (insufficient_privilege)
+-- when run as postgres in the SQL Editor. RLS on storage.objects is enabled by default, and
+-- public buckets + service_role uploads work without recreating these policies.
 DO $$
 BEGIN
     IF EXISTS (
         SELECT 1 FROM information_schema.tables
         WHERE table_schema = 'storage' AND table_name = 'objects'
     ) THEN
-        ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+        BEGIN
+            ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+        EXCEPTION
+            WHEN insufficient_privilege THEN
+                RAISE NOTICE 'Skipping ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY (not owner).';
+        END;
 
-        DROP POLICY IF EXISTS "Public can view avatars and org-assets" ON storage.objects;
-        CREATE POLICY "Public can view avatars and org-assets"
-        ON storage.objects FOR SELECT
-        USING (bucket_id IN ('avatars', 'org-assets'));
+        BEGIN
+            DROP POLICY IF EXISTS "Public can view avatars and org-assets" ON storage.objects;
+            CREATE POLICY "Public can view avatars and org-assets"
+            ON storage.objects FOR SELECT
+            USING (bucket_id IN ('avatars', 'org-assets'));
 
-        DROP POLICY IF EXISTS "Authenticated users can upload avatars" ON storage.objects;
-        CREATE POLICY "Authenticated users can upload avatars"
-        ON storage.objects FOR INSERT
-        TO authenticated
-        WITH CHECK (
-            bucket_id = 'avatars'
-            AND (
-                LOWER(storage.extension(name)) IN ('png', 'jpg', 'jpeg', 'webp')
-            )
-        );
-
-        DROP POLICY IF EXISTS "Users can update own avatar" ON storage.objects;
-        CREATE POLICY "Users can update own avatar"
-        ON storage.objects FOR UPDATE
-        TO authenticated
-        USING (bucket_id = 'avatars');
-
-        DROP POLICY IF EXISTS "Users can delete own avatar" ON storage.objects;
-        CREATE POLICY "Users can delete own avatar"
-        ON storage.objects FOR DELETE
-        TO authenticated
-        USING (bucket_id = 'avatars');
-
-        DROP POLICY IF EXISTS "Org admins can manage org assets" ON storage.objects;
-        CREATE POLICY "Org admins can manage org assets"
-        ON storage.objects FOR ALL
-        TO authenticated
-        USING (
-            bucket_id = 'org-assets'
-            AND (
-                EXISTS (
-                    SELECT 1 FROM public.organization_members om
-                    WHERE om.user_id = auth.uid()
-                      AND om.role = 'org_admin'
-                      AND om.status = 'active'
+            DROP POLICY IF EXISTS "Authenticated users can upload avatars" ON storage.objects;
+            CREATE POLICY "Authenticated users can upload avatars"
+            ON storage.objects FOR INSERT
+            TO authenticated
+            WITH CHECK (
+                bucket_id = 'avatars'
+                AND (
+                    LOWER(storage.extension(name)) IN ('png', 'jpg', 'jpeg', 'webp')
                 )
-                OR EXISTS (
-                    SELECT 1 FROM public.organizations o
-                    WHERE o.user_id = auth.uid()
-                       OR lower(o.email) = lower(auth.jwt() ->> 'email')
+            );
+
+            DROP POLICY IF EXISTS "Users can update own avatar" ON storage.objects;
+            CREATE POLICY "Users can update own avatar"
+            ON storage.objects FOR UPDATE
+            TO authenticated
+            USING (bucket_id = 'avatars');
+
+            DROP POLICY IF EXISTS "Users can delete own avatar" ON storage.objects;
+            CREATE POLICY "Users can delete own avatar"
+            ON storage.objects FOR DELETE
+            TO authenticated
+            USING (bucket_id = 'avatars');
+
+            DROP POLICY IF EXISTS "Org admins can manage org assets" ON storage.objects;
+            CREATE POLICY "Org admins can manage org assets"
+            ON storage.objects FOR ALL
+            TO authenticated
+            USING (
+                bucket_id = 'org-assets'
+                AND (
+                    EXISTS (
+                        SELECT 1 FROM public.organization_members om
+                        WHERE om.user_id = auth.uid()
+                          AND om.role = 'org_admin'
+                          AND om.status = 'active'
+                    )
+                    OR EXISTS (
+                        SELECT 1 FROM public.organizations o
+                        WHERE o.user_id = auth.uid()
+                           OR lower(o.email) = lower(auth.jwt() ->> 'email')
+                    )
+                    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
                 )
-                OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
-            )
-        );
+            );
+        EXCEPTION
+            WHEN insufficient_privilege THEN
+                RAISE NOTICE 'Skipping storage.objects policies (not owner; manage via Storage -> Policies in Dashboard if needed).';
+        END;
     END IF;
 END
 $$;
@@ -854,6 +868,346 @@ BEGIN
             'chat_messages',
             'chat_message_reactions',
             'chat_read_receipts'
+        ]
+        LOOP
+            IF NOT EXISTS (
+                SELECT 1
+                FROM pg_publication_tables
+                WHERE pubname = 'supabase_realtime'
+                  AND schemaname = 'public'
+                  AND tablename = tbl
+            ) THEN
+                EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', tbl);
+            END IF;
+        END LOOP;
+    END IF;
+END
+$$;
+
+-- =========================================================
+-- 8. Ticket 1.1.10: Shared Organization Calendar & Meeting Scheduling
+-- =========================================================
+
+-- 8.1 Organization Events
+CREATE TABLE IF NOT EXISTS public.organization_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    created_by UUID REFERENCES public.organization_members(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    start_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    end_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    is_all_day BOOLEAN NOT NULL DEFAULT false,
+    meeting_url TEXT,
+    status TEXT NOT NULL DEFAULT 'scheduled'
+        CHECK (status IN ('scheduled', 'cancelled')),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    CONSTRAINT chk_organization_events_time_range CHECK (end_at >= start_at)
+);
+
+CREATE INDEX IF NOT EXISTS idx_organization_events_org_range
+    ON public.organization_events(organization_id, start_at, end_at);
+CREATE INDEX IF NOT EXISTS idx_organization_events_created_by
+    ON public.organization_events(created_by);
+
+ALTER TABLE public.organization_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organization_events REPLICA IDENTITY FULL;
+
+-- 8.2 Organization Event Attendees
+CREATE TABLE IF NOT EXISTS public.organization_event_attendees (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id UUID NOT NULL REFERENCES public.organization_events(id) ON DELETE CASCADE,
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES public.organization_members(id) ON DELETE CASCADE,
+    rsvp_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (rsvp_status IN ('pending', 'accepted', 'declined', 'tentative')),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    CONSTRAINT uq_organization_event_attendees UNIQUE (event_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_organization_event_attendees_event
+    ON public.organization_event_attendees(event_id);
+CREATE INDEX IF NOT EXISTS idx_organization_event_attendees_org_user
+    ON public.organization_event_attendees(organization_id, user_id);
+
+ALTER TABLE public.organization_event_attendees ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organization_event_attendees REPLICA IDENTITY FULL;
+
+-- 8.3 Organization Event Reminders
+CREATE TABLE IF NOT EXISTS public.organization_event_reminders (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id UUID NOT NULL REFERENCES public.organization_events(id) ON DELETE CASCADE,
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES public.organization_members(id) ON DELETE CASCADE,
+    remind_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    minutes_before INTEGER NOT NULL DEFAULT 15 CHECK (minutes_before >= 0),
+    dismissed_at TIMESTAMP WITH TIME ZONE,
+    snoozed_until TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT uq_organization_event_reminders UNIQUE (event_id, user_id, minutes_before)
+);
+
+CREATE INDEX IF NOT EXISTS idx_organization_event_reminders_user_remind
+    ON public.organization_event_reminders(organization_id, user_id, remind_at);
+CREATE INDEX IF NOT EXISTS idx_organization_event_reminders_event
+    ON public.organization_event_reminders(event_id);
+
+ALTER TABLE public.organization_event_reminders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organization_event_reminders REPLICA IDENTITY FULL;
+
+-- Helper: returns true when caller is an active org_admin for the given organization_id
+CREATE OR REPLACE FUNCTION public.is_org_admin_for(org_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT (
+        EXISTS (
+            SELECT 1 FROM public.organization_members admin_om
+            WHERE (admin_om.user_id = auth.uid() OR lower(admin_om.email) = lower(auth.jwt() ->> 'email'))
+              AND admin_om.organization_id = org_id
+              AND admin_om.role = 'org_admin'
+              AND admin_om.status = 'active'
+        )
+        OR EXISTS (
+            SELECT 1 FROM public.organizations o
+            WHERE o.id = org_id
+              AND (o.user_id = auth.uid() OR lower(o.email) = lower(auth.jwt() ->> 'email'))
+        )
+        OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+    );
+$$;
+
+-- RLS Policies for organization_events
+DROP POLICY IF EXISTS "Org members can view same-org events" ON public.organization_events;
+DROP POLICY IF EXISTS "Org members can create same-org events" ON public.organization_events;
+DROP POLICY IF EXISTS "Creators and org admins can update events" ON public.organization_events;
+DROP POLICY IF EXISTS "Creators and org admins can delete events" ON public.organization_events;
+
+CREATE POLICY "Org members can view same-org events"
+ON public.organization_events
+FOR SELECT
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+);
+
+CREATE POLICY "Org members can create same-org events"
+ON public.organization_events
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    AND (created_by IS NULL OR created_by = public.current_user_member_id())
+);
+
+CREATE POLICY "Creators and org admins can update events"
+ON public.organization_events
+FOR UPDATE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND (
+        created_by = public.current_user_member_id()
+        OR public.is_org_admin_for(organization_id)
+    )
+)
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    AND (
+        created_by = public.current_user_member_id()
+        OR public.is_org_admin_for(organization_id)
+    )
+);
+
+CREATE POLICY "Creators and org admins can delete events"
+ON public.organization_events
+FOR DELETE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND (
+        created_by = public.current_user_member_id()
+        OR public.is_org_admin_for(organization_id)
+    )
+);
+
+-- RLS Policies for organization_event_attendees
+DROP POLICY IF EXISTS "Org members can view same-org attendees" ON public.organization_event_attendees;
+DROP POLICY IF EXISTS "Creators and org admins can invite attendees" ON public.organization_event_attendees;
+DROP POLICY IF EXISTS "Attendees and creators can update RSVP" ON public.organization_event_attendees;
+DROP POLICY IF EXISTS "Creators and org admins can remove attendees" ON public.organization_event_attendees;
+
+CREATE POLICY "Org members can view same-org attendees"
+ON public.organization_event_attendees
+FOR SELECT
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+);
+
+CREATE POLICY "Creators and org admins can invite attendees"
+ON public.organization_event_attendees
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    AND (
+        EXISTS (
+            SELECT 1 FROM public.organization_events ev
+            WHERE ev.id = organization_event_attendees.event_id
+              AND ev.organization_id = organization_event_attendees.organization_id
+              AND ev.created_by = public.current_user_member_id()
+        )
+        OR public.is_org_admin_for(organization_id)
+    )
+);
+
+CREATE POLICY "Attendees and creators can update RSVP"
+ON public.organization_event_attendees
+FOR UPDATE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND (
+        user_id = public.current_user_member_id()
+        OR EXISTS (
+            SELECT 1 FROM public.organization_events ev
+            WHERE ev.id = organization_event_attendees.event_id
+              AND ev.created_by = public.current_user_member_id()
+        )
+        OR public.is_org_admin_for(organization_id)
+    )
+)
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    AND (
+        user_id = public.current_user_member_id()
+        OR EXISTS (
+            SELECT 1 FROM public.organization_events ev
+            WHERE ev.id = organization_event_attendees.event_id
+              AND ev.created_by = public.current_user_member_id()
+        )
+        OR public.is_org_admin_for(organization_id)
+    )
+);
+
+CREATE POLICY "Creators and org admins can remove attendees"
+ON public.organization_event_attendees
+FOR DELETE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND (
+        EXISTS (
+            SELECT 1 FROM public.organization_events ev
+            WHERE ev.id = organization_event_attendees.event_id
+              AND ev.created_by = public.current_user_member_id()
+        )
+        OR public.is_org_admin_for(organization_id)
+    )
+);
+
+-- RLS Policies for organization_event_reminders
+DROP POLICY IF EXISTS "Users can view own org reminders" ON public.organization_event_reminders;
+DROP POLICY IF EXISTS "Users and creators can insert reminders" ON public.organization_event_reminders;
+DROP POLICY IF EXISTS "Users and creators can update reminders" ON public.organization_event_reminders;
+DROP POLICY IF EXISTS "Users and creators can delete reminders" ON public.organization_event_reminders;
+
+CREATE POLICY "Users can view own org reminders"
+ON public.organization_event_reminders
+FOR SELECT
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND (
+        user_id = public.current_user_member_id()
+        OR public.is_org_admin_for(organization_id)
+    )
+);
+
+CREATE POLICY "Users and creators can insert reminders"
+ON public.organization_event_reminders
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    AND (
+        user_id = public.current_user_member_id()
+        OR EXISTS (
+            SELECT 1 FROM public.organization_events ev
+            WHERE ev.id = organization_event_reminders.event_id
+              AND ev.organization_id = organization_event_reminders.organization_id
+              AND ev.created_by = public.current_user_member_id()
+        )
+        OR public.is_org_admin_for(organization_id)
+    )
+);
+
+CREATE POLICY "Users and creators can update reminders"
+ON public.organization_event_reminders
+FOR UPDATE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND (
+        user_id = public.current_user_member_id()
+        OR EXISTS (
+            SELECT 1 FROM public.organization_events ev
+            WHERE ev.id = organization_event_reminders.event_id
+              AND ev.created_by = public.current_user_member_id()
+        )
+        OR public.is_org_admin_for(organization_id)
+    )
+)
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    AND (
+        user_id = public.current_user_member_id()
+        OR EXISTS (
+            SELECT 1 FROM public.organization_events ev
+            WHERE ev.id = organization_event_reminders.event_id
+              AND ev.created_by = public.current_user_member_id()
+        )
+        OR public.is_org_admin_for(organization_id)
+    )
+);
+
+CREATE POLICY "Users and creators can delete reminders"
+ON public.organization_event_reminders
+FOR DELETE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND (
+        user_id = public.current_user_member_id()
+        OR EXISTS (
+            SELECT 1 FROM public.organization_events ev
+            WHERE ev.id = organization_event_reminders.event_id
+              AND ev.created_by = public.current_user_member_id()
+        )
+        OR public.is_org_admin_for(organization_id)
+    )
+);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.organization_events TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.organization_event_attendees TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.organization_event_reminders TO authenticated;
+
+-- Register Calendar tables in supabase_realtime publication
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+        FOREACH tbl IN ARRAY ARRAY[
+            'organization_events',
+            'organization_event_attendees',
+            'organization_event_reminders'
         ]
         LOOP
             IF NOT EXISTS (

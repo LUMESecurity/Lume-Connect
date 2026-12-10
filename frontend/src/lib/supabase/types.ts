@@ -186,3 +186,66 @@ export interface ChatTeammate extends OrganizationMember {
   last_seen_at?: string | null;
 }
 
+/* =========================================================================
+   Ticket 1.1.10: Shared Organization Calendar & Meeting Scheduling Types
+   ========================================================================= */
+
+export type CalendarEventStatus = "scheduled" | "cancelled";
+export type CalendarAttendeeRsvpStatus =
+  | "pending"
+  | "accepted"
+  | "declined"
+  | "tentative";
+export type CalendarViewMode = "month" | "week" | "day" | "agenda";
+
+export interface OrganizationEventAttendee {
+  id: string;
+  event_id: string;
+  organization_id: string;
+  user_id: string;
+  rsvp_status: CalendarAttendeeRsvpStatus;
+  updated_at: string;
+  member?: Pick<
+    OrganizationMember,
+    "id" | "email" | "display_name" | "avatar_url" | "job_title" | "presence_status" | "status"
+  > | null;
+}
+
+export interface OrganizationEventReminder {
+  id: string;
+  event_id: string;
+  organization_id: string;
+  user_id: string;
+  remind_at: string;
+  minutes_before: number;
+  dismissed_at?: string | null;
+  snoozed_until?: string | null;
+  event?: Pick<
+    OrganizationEvent,
+    "id" | "title" | "start_at" | "end_at" | "is_all_day" | "meeting_url" | "status"
+  > | null;
+}
+
+export interface OrganizationEvent {
+  id: string;
+  organization_id: string;
+  created_by?: string | null;
+  title: string;
+  description?: string | null;
+  start_at: string;
+  end_at: string;
+  is_all_day: boolean;
+  meeting_url?: string | null;
+  status: CalendarEventStatus;
+  created_at: string;
+  updated_at: string;
+  attendees?: OrganizationEventAttendee[];
+  my_rsvp_status?: CalendarAttendeeRsvpStatus | null;
+  my_reminders?: OrganizationEventReminder[];
+  creator?: Pick<
+    OrganizationMember,
+    "id" | "email" | "display_name" | "avatar_url"
+  > | null;
+}
+
+

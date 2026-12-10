@@ -84,6 +84,8 @@ function WorkspaceShellInner({
 
   const activeNav: WorkspaceNavId = pathname.startsWith("/organization/tasks")
     ? "tasks"
+    : pathname.startsWith("/organization/calendar")
+    ? "calendar"
     : isChatRoute
     ? "chat"
     : pathname.startsWith("/organization/settings")

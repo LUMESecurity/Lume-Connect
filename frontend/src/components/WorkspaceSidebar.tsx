@@ -42,7 +42,7 @@ export const WORKSPACE_NAV_ITEMS: {
   {
     id: "calendar",
     label: "Calendar",
-    href: "/organization/dashboard?view=calendar",
+    href: "/organization/calendar",
     icon: Calendar,
   },
   {
