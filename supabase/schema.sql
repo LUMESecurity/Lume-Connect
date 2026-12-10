@@ -389,6 +389,13 @@ AS $$
             LIMIT 1
         ),
         (
+            SELECT om.organization_id
+            FROM public.organization_members om
+            WHERE om.user_id = auth.uid()
+               OR lower(om.email) = lower(auth.jwt() ->> 'email')
+            LIMIT 1
+        ),
+        (
             SELECT o.id
             FROM public.organizations o
             WHERE o.user_id = auth.uid()
@@ -456,6 +463,409 @@ BEGIN
         ) THEN
             ALTER PUBLICATION supabase_realtime ADD TABLE public.user_presence;
         END IF;
+    END IF;
+END
+$$;
+
+-- =========================================================
+-- 7. Ticket 1.1.6: Organization Tasks (Kanban) & Real-Time Chat
+-- =========================================================
+
+-- Helper to resolve the authenticated caller's organization_members.id
+CREATE OR REPLACE FUNCTION public.current_user_member_id()
+RETURNS UUID
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT om.id
+    FROM public.organization_members om
+    WHERE om.user_id = auth.uid()
+       OR lower(om.email) = lower(auth.jwt() ->> 'email')
+    LIMIT 1;
+$$;
+
+-- 7.1 Organization Kanban Tasks
+CREATE TABLE IF NOT EXISTS public.organization_tasks (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    ticket_code TEXT,
+    title TEXT NOT NULL,
+    description TEXT,
+    status TEXT NOT NULL DEFAULT 'todo'
+        CHECK (status IN ('not_started', 'todo', 'in_progress', 'in_review', 'completed')),
+    priority TEXT NOT NULL DEFAULT 'Medium'
+        CHECK (priority IN ('Low', 'Medium', 'High')),
+    assignee_id UUID REFERENCES public.organization_members(id) ON DELETE SET NULL,
+    assignee_name TEXT,
+    due_date TEXT,
+    position INTEGER NOT NULL DEFAULT 0,
+    subtasks JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_by UUID,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_organization_tasks_org_status_pos
+    ON public.organization_tasks(organization_id, status, position);
+CREATE INDEX IF NOT EXISTS idx_organization_tasks_org_assignee
+    ON public.organization_tasks(organization_id, assignee_id);
+
+ALTER TABLE public.organization_tasks ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Org members can view same-org tasks" ON public.organization_tasks;
+DROP POLICY IF EXISTS "Org members can insert same-org tasks" ON public.organization_tasks;
+DROP POLICY IF EXISTS "Org members can update same-org tasks" ON public.organization_tasks;
+DROP POLICY IF EXISTS "Org members can delete same-org tasks" ON public.organization_tasks;
+
+CREATE POLICY "Org members can view same-org tasks"
+ON public.organization_tasks
+FOR SELECT
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+);
+
+CREATE POLICY "Org members can insert same-org tasks"
+ON public.organization_tasks
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+);
+
+CREATE POLICY "Org members can update same-org tasks"
+ON public.organization_tasks
+FOR UPDATE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+)
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+);
+
+CREATE POLICY "Org members can delete same-org tasks"
+ON public.organization_tasks
+FOR DELETE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.organization_tasks TO authenticated;
+
+-- 7.2 Chat Channels (Group Channels & 1-on-1 Direct Chats)
+CREATE TABLE IF NOT EXISTS public.chat_channels (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    name TEXT,
+    description TEXT,
+    type TEXT NOT NULL DEFAULT 'group'
+        CHECK (type IN ('group', 'direct')),
+    direct_key TEXT,
+    created_by UUID,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    CONSTRAINT uq_chat_channels_org_direct_key UNIQUE (organization_id, direct_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_channels_org_updated
+    ON public.chat_channels(organization_id, updated_at DESC);
+
+ALTER TABLE public.chat_channels ENABLE ROW LEVEL SECURITY;
+
+-- 7.3 Chat Channel Members
+CREATE TABLE IF NOT EXISTS public.chat_channel_members (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    channel_id UUID NOT NULL REFERENCES public.chat_channels(id) ON DELETE CASCADE,
+    member_id UUID NOT NULL REFERENCES public.organization_members(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'member',
+    joined_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    CONSTRAINT uq_chat_channel_members UNIQUE (channel_id, member_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_channel_members_channel
+    ON public.chat_channel_members(channel_id);
+CREATE INDEX IF NOT EXISTS idx_chat_channel_members_member
+    ON public.chat_channel_members(member_id);
+
+ALTER TABLE public.chat_channel_members ENABLE ROW LEVEL SECURITY;
+
+-- 7.4 Chat Messages
+CREATE TABLE IF NOT EXISTS public.chat_messages (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    channel_id UUID NOT NULL REFERENCES public.chat_channels(id) ON DELETE CASCADE,
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    sender_id UUID REFERENCES public.organization_members(id) ON DELETE SET NULL,
+    sender_name TEXT,
+    sender_avatar TEXT,
+    content TEXT NOT NULL,
+    reply_to_id UUID REFERENCES public.chat_messages(id) ON DELETE SET NULL,
+    edited_at TIMESTAMP WITH TIME ZONE,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_channel_created
+    ON public.chat_messages(channel_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_org_id
+    ON public.chat_messages(organization_id);
+
+ALTER TABLE public.chat_messages ENABLE ROW LEVEL SECURITY;
+
+-- 7.5 Chat Message Reactions
+CREATE TABLE IF NOT EXISTS public.chat_message_reactions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    message_id UUID NOT NULL REFERENCES public.chat_messages(id) ON DELETE CASCADE,
+    member_id UUID NOT NULL REFERENCES public.organization_members(id) ON DELETE CASCADE,
+    emoji TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    CONSTRAINT uq_chat_message_reactions UNIQUE (message_id, member_id, emoji)
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_message_reactions_message
+    ON public.chat_message_reactions(message_id);
+
+ALTER TABLE public.chat_message_reactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.chat_message_reactions REPLICA IDENTITY FULL;
+
+-- 7.6 Chat Read Receipts
+CREATE TABLE IF NOT EXISTS public.chat_read_receipts (
+    channel_id UUID NOT NULL REFERENCES public.chat_channels(id) ON DELETE CASCADE,
+    member_id UUID NOT NULL REFERENCES public.organization_members(id) ON DELETE CASCADE,
+    last_read_message_id UUID,
+    last_read_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    PRIMARY KEY (channel_id, member_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_read_receipts_channel
+    ON public.chat_read_receipts(channel_id);
+
+ALTER TABLE public.chat_read_receipts ENABLE ROW LEVEL SECURITY;
+
+-- Chat RLS Policies (Tenant & Membership Isolated)
+DROP POLICY IF EXISTS "Org members can view org chat channels" ON public.chat_channels;
+DROP POLICY IF EXISTS "Org members can create org chat channels" ON public.chat_channels;
+DROP POLICY IF EXISTS "Org members can update org chat channels" ON public.chat_channels;
+
+CREATE POLICY "Org members can view org chat channels"
+ON public.chat_channels
+FOR SELECT
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND (
+        EXISTS (
+            SELECT 1 FROM public.chat_channel_members ccm
+            WHERE ccm.channel_id = chat_channels.id
+              AND ccm.member_id = public.current_user_member_id()
+        )
+        OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+    )
+);
+
+CREATE POLICY "Org members can create org chat channels"
+ON public.chat_channels
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+);
+
+CREATE POLICY "Org members can update org chat channels"
+ON public.chat_channels
+FOR UPDATE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+)
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+);
+
+DROP POLICY IF EXISTS "Channel members can view memberships" ON public.chat_channel_members;
+DROP POLICY IF EXISTS "Org members can add channel members" ON public.chat_channel_members;
+
+CREATE POLICY "Channel members can view memberships"
+ON public.chat_channel_members
+FOR SELECT
+TO authenticated
+USING (
+    EXISTS (
+        SELECT 1 FROM public.chat_channels ch
+        WHERE ch.id = chat_channel_members.channel_id
+          AND ch.organization_id = public.current_user_organization_id()
+    )
+);
+
+CREATE POLICY "Org members can add channel members"
+ON public.chat_channel_members
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    EXISTS (
+        SELECT 1 FROM public.chat_channels ch
+        WHERE ch.id = chat_channel_members.channel_id
+          AND ch.organization_id = public.current_user_organization_id()
+    )
+);
+
+DROP POLICY IF EXISTS "Channel members can view messages" ON public.chat_messages;
+DROP POLICY IF EXISTS "Channel members can send messages" ON public.chat_messages;
+DROP POLICY IF EXISTS "Senders can edit or delete own messages" ON public.chat_messages;
+
+CREATE POLICY "Channel members can view messages"
+ON public.chat_messages
+FOR SELECT
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND EXISTS (
+        SELECT 1 FROM public.chat_channel_members ccm
+        WHERE ccm.channel_id = chat_messages.channel_id
+          AND ccm.member_id = public.current_user_member_id()
+    )
+);
+
+CREATE POLICY "Channel members can send messages"
+ON public.chat_messages
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    AND EXISTS (
+        SELECT 1 FROM public.chat_channel_members ccm
+        WHERE ccm.channel_id = chat_messages.channel_id
+          AND ccm.member_id = public.current_user_member_id()
+    )
+);
+
+CREATE POLICY "Senders can edit or delete own messages"
+ON public.chat_messages
+FOR UPDATE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND sender_id = public.current_user_member_id()
+)
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    AND sender_id = public.current_user_member_id()
+);
+
+DROP POLICY IF EXISTS "Channel members can view reactions" ON public.chat_message_reactions;
+DROP POLICY IF EXISTS "Channel members can react to messages" ON public.chat_message_reactions;
+DROP POLICY IF EXISTS "Members can remove own reactions" ON public.chat_message_reactions;
+
+CREATE POLICY "Channel members can view reactions"
+ON public.chat_message_reactions
+FOR SELECT
+TO authenticated
+USING (
+    EXISTS (
+        SELECT 1 FROM public.chat_messages msg
+        JOIN public.chat_channel_members ccm ON ccm.channel_id = msg.channel_id
+        WHERE msg.id = chat_message_reactions.message_id
+          AND msg.organization_id = public.current_user_organization_id()
+          AND ccm.member_id = public.current_user_member_id()
+    )
+);
+
+CREATE POLICY "Channel members can react to messages"
+ON public.chat_message_reactions
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    member_id = public.current_user_member_id()
+    AND EXISTS (
+        SELECT 1 FROM public.chat_messages msg
+        JOIN public.chat_channel_members ccm ON ccm.channel_id = msg.channel_id
+        WHERE msg.id = chat_message_reactions.message_id
+          AND msg.organization_id = public.current_user_organization_id()
+          AND ccm.member_id = public.current_user_member_id()
+    )
+);
+
+CREATE POLICY "Members can remove own reactions"
+ON public.chat_message_reactions
+FOR DELETE
+TO authenticated
+USING (
+    member_id = public.current_user_member_id()
+);
+
+DROP POLICY IF EXISTS "Channel members can view read receipts" ON public.chat_read_receipts;
+DROP POLICY IF EXISTS "Members can upsert own read receipts" ON public.chat_read_receipts;
+DROP POLICY IF EXISTS "Members can update own read receipts" ON public.chat_read_receipts;
+
+CREATE POLICY "Channel members can view read receipts"
+ON public.chat_read_receipts
+FOR SELECT
+TO authenticated
+USING (
+    EXISTS (
+        SELECT 1 FROM public.chat_channels ch
+        WHERE ch.id = chat_read_receipts.channel_id
+          AND ch.organization_id = public.current_user_organization_id()
+    )
+);
+
+CREATE POLICY "Members can upsert own read receipts"
+ON public.chat_read_receipts
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    member_id = public.current_user_member_id()
+);
+
+CREATE POLICY "Members can update own read receipts"
+ON public.chat_read_receipts
+FOR UPDATE
+TO authenticated
+USING (
+    member_id = public.current_user_member_id()
+)
+WITH CHECK (
+    member_id = public.current_user_member_id()
+);
+
+GRANT SELECT, INSERT, UPDATE ON public.chat_channels TO authenticated;
+GRANT SELECT, INSERT ON public.chat_channel_members TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.chat_messages TO authenticated;
+GRANT SELECT, INSERT, DELETE ON public.chat_message_reactions TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.chat_read_receipts TO authenticated;
+
+-- Enable Supabase Realtime for Tasks and Chat tables
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+        FOREACH tbl IN ARRAY ARRAY[
+            'organization_tasks',
+            'chat_channels',
+            'chat_messages',
+            'chat_message_reactions',
+            'chat_read_receipts'
+        ]
+        LOOP
+            IF NOT EXISTS (
+                SELECT 1
+                FROM pg_publication_tables
+                WHERE pubname = 'supabase_realtime'
+                  AND schemaname = 'public'
+                  AND tablename = tbl
+            ) THEN
+                EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', tbl);
+            END IF;
+        END LOOP;
     END IF;
 END
 $$;

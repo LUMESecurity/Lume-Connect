@@ -78,3 +78,111 @@ export interface WorkspaceMemberPresence {
 // Backwards compatibility alias
 export type SuperAdminUser = AuthUser;
 
+/* =========================================================================
+   Ticket 1.1.6: Organization Tasks (Kanban) & Real-Time Chat Types
+   ========================================================================= */
+
+export type OrgTaskStatus =
+  | "not_started"
+  | "todo"
+  | "in_progress"
+  | "in_review"
+  | "completed";
+
+export type OrgTaskPriority = "Low" | "Medium" | "High";
+
+export interface OrgTaskSubtask {
+  id: string;
+  title: string;
+  completed: boolean;
+}
+
+export interface OrganizationTask {
+  id: string;
+  organization_id: string;
+  ticket_code?: string | null;
+  title: string;
+  description?: string | null;
+  status: OrgTaskStatus;
+  priority: OrgTaskPriority;
+  assignee_id?: string | null;
+  assignee_name?: string | null;
+  due_date?: string | null;
+  position: number;
+  subtasks: OrgTaskSubtask[];
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ChatChannelType = "group" | "direct";
+
+export interface ChatChannel {
+  id: string;
+  organization_id: string;
+  name?: string | null;
+  description?: string | null;
+  type: ChatChannelType;
+  direct_key?: string | null;
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+  member_ids?: string[];
+  member_count?: number;
+  unread_count?: number;
+  peer_member?: OrganizationMember | null;
+  last_message_preview?: string | null;
+  last_message_at?: string | null;
+}
+
+export interface ChatChannelMember {
+  id: string;
+  channel_id: string;
+  member_id: string;
+  role: string;
+  joined_at: string;
+}
+
+export interface ChatReactionSummary {
+  emoji: string;
+  count: number;
+  member_ids: string[];
+  reacted_by_me: boolean;
+}
+
+export interface ChatReplyPreview {
+  id: string;
+  sender_id?: string | null;
+  sender_name?: string | null;
+  content: string;
+  deleted_at?: string | null;
+}
+
+export interface ChatMessage {
+  id: string;
+  channel_id: string;
+  organization_id: string;
+  sender_id?: string | null;
+  sender_name?: string | null;
+  sender_avatar?: string | null;
+  content: string;
+  reply_to_id?: string | null;
+  reply_to?: ChatReplyPreview | null;
+  edited_at?: string | null;
+  deleted_at?: string | null;
+  created_at: string;
+  reactions?: ChatReactionSummary[];
+}
+
+export interface ChatReadReceipt {
+  channel_id: string;
+  member_id: string;
+  last_read_message_id?: string | null;
+  last_read_at: string;
+}
+
+export interface ChatTeammate extends OrganizationMember {
+  online_status: "online" | "away" | "offline";
+  last_seen_at?: string | null;
+}
+

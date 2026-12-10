@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   getCurrentUser,
   getVerifiedSession,
@@ -77,9 +77,18 @@ function WorkspaceShellInner({
   children: React.ReactNode;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const viewParam = searchParams.get("view");
-  const activeNav: WorkspaceNavId = isValidNavId(viewParam)
+  const isChatRoute = pathname.startsWith("/organization/chat");
+
+  const activeNav: WorkspaceNavId = pathname.startsWith("/organization/tasks")
+    ? "tasks"
+    : isChatRoute
+    ? "chat"
+    : pathname.startsWith("/organization/settings")
+    ? "settings"
+    : isValidNavId(viewParam)
     ? viewParam
     : "activity";
 
@@ -142,7 +151,11 @@ function WorkspaceShellInner({
   );
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans transition-colors">
+    <div
+      className={`${
+        isChatRoute ? "h-screen overflow-hidden" : "min-h-screen"
+      } flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans transition-colors`}
+    >
       {/* Top Workspace Header */}
       <header className="sticky top-0 z-30 h-16 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] shadow-2xs">
         <div className="h-[2px] bg-gradient-to-r from-[#243354] via-[#D9B68F] to-[#243354]" />
@@ -298,7 +311,11 @@ function WorkspaceShellInner({
       </header>
 
       {/* Shell Body: Persistent Sidebar + Main Content */}
-      <div className="flex-1 flex min-w-0">
+      <div
+        className={`flex-1 flex min-w-0 ${
+          isChatRoute ? "min-h-0 overflow-hidden" : ""
+        }`}
+      >
         <WorkspaceSidebar
           activeNav={activeNav}
           theme={theme}
@@ -307,9 +324,15 @@ function WorkspaceShellInner({
           onCloseMobile={() => setMobileMenuOpen(false)}
         />
 
-        <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-          <div className="max-w-7xl mx-auto">{children}</div>
-        </main>
+        {isChatRoute ? (
+          <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+            {children}
+          </main>
+        ) : (
+          <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+            <div className="max-w-7xl mx-auto">{children}</div>
+          </main>
+        )}
       </div>
 
       {/* Global Search Quick Palette Modal */}
