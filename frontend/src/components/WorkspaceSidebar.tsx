@@ -30,7 +30,7 @@ export const WORKSPACE_NAV_ITEMS: {
   {
     id: "chat",
     label: "Chat",
-    href: "/organization/dashboard?view=chat",
+    href: "/organization/chat",
     icon: MessageSquare,
   },
   {
@@ -48,7 +48,7 @@ export const WORKSPACE_NAV_ITEMS: {
   {
     id: "tasks",
     label: "Tasks",
-    href: "/organization/dashboard?view=tasks",
+    href: "/organization/tasks",
     icon: CheckSquare,
   },
   {
