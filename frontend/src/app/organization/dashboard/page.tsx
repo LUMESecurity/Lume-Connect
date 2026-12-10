@@ -207,8 +207,8 @@ function DashboardContent() {
         </div>
       </div>
 
-      {/* Quick Action Navigation Cards (Ticket 1.4 & Ticket 1.1.4 Integration) */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {/* Quick Action Navigation Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <Link
           href="/organization/profile"
           className="group bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] hover:border-[#D9B68F] p-5 shadow-2xs hover:shadow-md transition-all flex items-center justify-between"
@@ -268,7 +268,7 @@ function DashboardContent() {
         )}
 
         <Link
-          href="/prototype/tasks"
+          href="/organization/tasks"
           className="group bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] hover:border-[#D9B68F] p-5 shadow-2xs hover:shadow-md transition-all flex items-center justify-between"
         >
           <div className="flex items-center gap-3.5">
@@ -280,7 +280,27 @@ function DashboardContent() {
                 Sprint Kanban Board
               </h3>
               <p className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
-                Interactive task board & drawer
+                Interactive task board &amp; drawer
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-[#94A3B8] group-hover:text-[#D9B68F] group-hover:translate-x-1 transition-all" />
+        </Link>
+
+        <Link
+          href="/organization/chat"
+          className="group bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] hover:border-[#D9B68F] p-5 shadow-2xs hover:shadow-md transition-all flex items-center justify-between"
+        >
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] group-hover:bg-[#243354] group-hover:text-[#D9B68F] flex items-center justify-center transition-colors">
+              <MessageSquare className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-[var(--text-primary)] group-hover:text-[#243354] dark:group-hover:text-[#D9B68F] transition-colors">
+                Team &amp; Direct Chat
+              </h3>
+              <p className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
+                Channels, DMs &amp; live typing
               </p>
             </div>
           </div>
