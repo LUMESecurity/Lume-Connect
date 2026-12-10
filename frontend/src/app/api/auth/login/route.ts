@@ -4,7 +4,7 @@ import crypto from "crypto";
 import {
   createSupabaseAdminClient,
   createSupabaseServerClient,
-  SUPER_ADMIN_EMAIL,
+  isSuperAdminEmail,
 } from "@/lib/supabase/server";
 
 function withTimeout<T>(promise: PromiseLike<T>, ms = 2000): Promise<T> {
@@ -214,7 +214,9 @@ export async function POST(request: Request) {
     // CASE A: Super Admin Login (admin@lumeconnect.com or role === "super_admin")
     // =========================================================================
     const isSuperAdminAccount =
-      trimmedEmail === SUPER_ADMIN_EMAIL || existingOrg?.role === "super_admin";
+      isSuperAdminEmail(trimmedEmail) ||
+      existingOrg?.role === "super_admin" ||
+      credRow?.role === "super_admin";
 
     if (isSuperAdminAccount) {
       const adminDisplayName =

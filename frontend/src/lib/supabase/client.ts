@@ -1,8 +1,13 @@
 import { createBrowserClient } from "@supabase/ssr";
 
+function sanitizeEnvValue(value?: string): string {
+  if (!value) return "";
+  return value.replace(/\r/g, "").trim().replace(/^["']|["']$/g, "").trim();
+}
+
 function normalizeSupabaseUrl(url?: string): string {
-  if (!url) return "https://placeholder.supabase.co";
-  const trimmed = url.trim();
+  const trimmed = sanitizeEnvValue(url);
+  if (!trimmed) return "https://placeholder.supabase.co";
   // Extract project ref if a dashboard URL was pasted
   const match = trimmed.match(/project\/([a-z0-9_-]+)/i);
   if (match && match[1]) {
@@ -13,7 +18,7 @@ function normalizeSupabaseUrl(url?: string): string {
 
 const rawSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseUrl = normalizeSupabaseUrl(rawSupabaseUrl);
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+const supabaseAnonKey = sanitizeEnvValue(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
 
 export const isSupabaseConfigured = (): boolean => {
   return Boolean(
