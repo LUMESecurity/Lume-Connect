@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import {
   OrganizationMember,
@@ -66,7 +67,11 @@ function PriorityBadge({ priority }: { priority: OrgTaskPriority }) {
   );
 }
 
-export default function OrganizationTasksPage() {
+function OrganizationTasksContent() {
+  const searchParams = useSearchParams();
+  const requestedTaskId = searchParams.get("taskId");
+  const handledTaskParamRef = useRef<string | null>(null);
+
   const [tasks, setTasks] = useState<OrganizationTask[]>([]);
   const [members, setMembers] = useState<OrganizationMember[]>([]);
   const [organizationId, setOrganizationId] = useState<string | null>(null);
@@ -198,7 +203,7 @@ export default function OrganizationTasksPage() {
   }, [organizationId, loadTasks]);
 
   // Populate edit modal fields when opening a task
-  const openTaskModal = (task: OrganizationTask) => {
+  const openTaskModal = useCallback((task: OrganizationTask) => {
     setActiveTask(task);
     setEditTitle(task.title);
     setEditDescription(task.description || "");
@@ -208,7 +213,20 @@ export default function OrganizationTasksPage() {
     setEditDueDate(task.due_date || "");
     setEditSubtasks(Array.isArray(task.subtasks) ? task.subtasks : []);
     setEditSubtaskInput("");
-  };
+  }, []);
+
+  // Handle ?taskId= query parameter gracefully (ignore stale/deleted task IDs)
+  useEffect(() => {
+    if (loading || !requestedTaskId) return;
+    if (handledTaskParamRef.current === requestedTaskId) return;
+    handledTaskParamRef.current = requestedTaskId;
+    const match = tasks.find((t) => t.id === requestedTaskId);
+    if (match) {
+      void Promise.resolve().then(() => {
+        openTaskModal(match);
+      });
+    }
+  }, [loading, requestedTaskId, tasks, openTaskModal]);
 
   // Filtered tasks
   const filteredTasks = useMemo(() => {
@@ -1370,5 +1388,19 @@ export default function OrganizationTasksPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function OrganizationTasksPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="p-6 text-xs text-slate-500 dark:text-slate-400">
+          Loading organization tasks...
+        </div>
+      }
+    >
+      <OrganizationTasksContent />
+    </Suspense>
   );
 }

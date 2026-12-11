@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { useWorkspacePresence } from "@/lib/supabase/presence";
 import {
@@ -75,7 +76,10 @@ function onlineLabel(status: "online" | "away" | "offline"): string {
   return "Offline";
 }
 
-export default function OrganizationChatPage() {
+function OrganizationChatContent() {
+  const searchParams = useSearchParams();
+  const requestedChannelId = searchParams.get("channelId");
+  const handledChannelParamRef = useRef<string | null>(null);
   const { members: livePresenceMembers } = useWorkspacePresence();
 
   // Directory & Channel state
@@ -215,6 +219,7 @@ export default function OrganizationChatPage() {
             ch.id === channelId ? { ...ch, unread_count: 0 } : ch
           )
         );
+        window.dispatchEvent(new Event("lume:chat-read-updated"));
       } catch {
         // non-blocking
       }
@@ -312,6 +317,19 @@ export default function OrganizationChatPage() {
     setTypingUsers({});
     setMobileShowThread(true);
   }, []);
+
+  // Handle ?channelId= query parameter gracefully (ignore stale/deleted channel IDs)
+  useEffect(() => {
+    if (loadingChannels || !requestedChannelId) return;
+    if (handledChannelParamRef.current === requestedChannelId) return;
+    handledChannelParamRef.current = requestedChannelId;
+    const match = channels.find((ch) => ch.id === requestedChannelId);
+    if (match) {
+      void Promise.resolve().then(() => {
+        selectChannel(match.id);
+      });
+    }
+  }, [loadingChannels, requestedChannelId, channels, selectChannel]);
 
   useEffect(() => {
     let active = true;
@@ -1632,5 +1650,19 @@ export default function OrganizationChatPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function OrganizationChatPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="p-6 text-xs text-slate-500 dark:text-slate-400">
+          Loading team chat...
+        </div>
+      }
+    >
+      <OrganizationChatContent />
+    </Suspense>
   );
 }

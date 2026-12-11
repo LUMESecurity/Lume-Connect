@@ -1223,3 +1223,74 @@ BEGIN
     END IF;
 END
 $$;
+
+-- =========================================================
+-- 9. Ticket 1.11: Real-Time Workspace Notifications & Activity Feed
+-- =========================================================
+
+CREATE TABLE IF NOT EXISTS public.organization_notifications (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    recipient_id UUID NOT NULL REFERENCES public.organization_members(id) ON DELETE CASCADE,
+    actor_id UUID NULL REFERENCES public.organization_members(id) ON DELETE SET NULL,
+    type TEXT NOT NULL
+        CHECK (type IN ('message', 'mention', 'meeting_invite', 'meeting_reminder', 'task_assigned')),
+    title TEXT NOT NULL,
+    body TEXT,
+    link_url TEXT,
+    reference_id UUID NULL,
+    read_at TIMESTAMP WITH TIME ZONE NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_organization_notifications_recipient_read_created
+    ON public.organization_notifications(recipient_id, read_at, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_organization_notifications_org_created
+    ON public.organization_notifications(organization_id, created_at DESC);
+
+ALTER TABLE public.organization_notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organization_notifications REPLICA IDENTITY FULL;
+
+DROP POLICY IF EXISTS "Members can view own org notifications" ON public.organization_notifications;
+DROP POLICY IF EXISTS "Members can update own org notifications" ON public.organization_notifications;
+
+CREATE POLICY "Members can view own org notifications"
+ON public.organization_notifications
+FOR SELECT
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND recipient_id = public.current_user_member_id()
+);
+
+CREATE POLICY "Members can update own org notifications"
+ON public.organization_notifications
+FOR UPDATE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND recipient_id = public.current_user_member_id()
+)
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    AND recipient_id = public.current_user_member_id()
+);
+
+GRANT SELECT, UPDATE ON public.organization_notifications TO authenticated;
+
+-- Register organization_notifications in supabase_realtime publication
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+        IF NOT EXISTS (
+            SELECT 1
+            FROM pg_publication_tables
+            WHERE pubname = 'supabase_realtime'
+              AND schemaname = 'public'
+              AND tablename = 'organization_notifications'
+        ) THEN
+            ALTER PUBLICATION supabase_realtime ADD TABLE public.organization_notifications;
+        END IF;
+    END IF;
+END
+$$;

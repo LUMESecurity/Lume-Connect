@@ -5,6 +5,7 @@ import {
   requireOrgApiContext,
   UUID_REGEX,
 } from "@/lib/supabase/org-api";
+import { createOrganizationNotifications } from "@/lib/supabase/notifications-server";
 import {
   aggregateReactionsByMessage,
   getMemberDisplayName,
@@ -246,6 +247,127 @@ export async function POST(
         { onConflict: "channel_id,member_id" }
       ),
     ]);
+
+    // Dispatch @mention and new-message notifications to active channel recipients
+    try {
+      const [{ data: channelMembersData }, { data: orgMembersData }] =
+        await Promise.all([
+          ctx.db
+            .from("chat_channel_members")
+            .select("member_id")
+            .eq("channel_id", trimmedId),
+          ctx.db
+            .from("organization_members")
+            .select("id, display_name, email, status")
+            .eq("organization_id", ctx.organizationId)
+            .eq("status", "active"),
+        ]);
+
+      const activeOrgMembers = (orgMembersData || []) as Array<{
+        id: string;
+        display_name?: string | null;
+        email: string;
+        status: string;
+      }>;
+      const activeById = new Map(activeOrgMembers.map((m) => [m.id, m]));
+
+      const recipientMembers = ((channelMembersData || []) as Array<{ member_id: string }>)
+        .map((row) => activeById.get(row.member_id))
+        .filter(
+          (m): m is NonNullable<typeof m> =>
+            Boolean(m && m.id !== ctx.currentMember.id)
+        );
+
+      if (recipientMembers.length > 0) {
+        const escapeRegex = (val: string) =>
+          val.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+        const matchesMention = (
+          text: string,
+          member: { display_name?: string | null; email: string }
+        ): boolean => {
+          const candidates = new Set<string>();
+          const fullName = member.display_name?.trim();
+          if (fullName) {
+            candidates.add(fullName);
+            const firstName = fullName.split(/\s+/)[0];
+            if (firstName && firstName.length >= 2) {
+              candidates.add(firstName);
+            }
+          }
+          const emailPrefix = member.email?.split("@")[0]?.trim();
+          if (emailPrefix && emailPrefix.length >= 2) {
+            candidates.add(emailPrefix);
+          }
+
+          for (const candidate of candidates) {
+            const pattern = new RegExp(
+              `(?:^|[\\s(])@${escapeRegex(candidate)}(?=$|[\\s.,!?;:)'"\\]])`,
+              "i"
+            );
+            if (pattern.test(text)) {
+              return true;
+            }
+          }
+          return false;
+        };
+
+        const mentionedIds: string[] = [];
+        const regularIds: string[] = [];
+
+        for (const member of recipientMembers) {
+          if (matchesMention(content, member)) {
+            mentionedIds.push(member.id);
+          } else {
+            regularIds.push(member.id);
+          }
+        }
+
+        const isDirect = channel.type === "direct";
+        const channelLabel = channel.name?.trim() || "channel";
+        const preview =
+          content.length > 160 ? `${content.slice(0, 157)}...` : content;
+        const linkUrl = `/organization/chat?channelId=${trimmedId}`;
+
+        await Promise.all([
+          mentionedIds.length > 0
+            ? createOrganizationNotifications({
+                db: ctx.db,
+                organizationId: ctx.organizationId,
+                actorId: ctx.currentMember.id,
+                recipientIds: mentionedIds,
+                type: "mention",
+                title: isDirect
+                  ? `${senderName} mentioned you in a direct message`
+                  : `${senderName} mentioned you in #${channelLabel}`,
+                body: preview,
+                linkUrl,
+                referenceId: insertedMsg.id,
+              })
+            : Promise.resolve(),
+          regularIds.length > 0
+            ? createOrganizationNotifications({
+                db: ctx.db,
+                organizationId: ctx.organizationId,
+                actorId: ctx.currentMember.id,
+                recipientIds: regularIds,
+                type: "message",
+                title: isDirect
+                  ? `New message from ${senderName}`
+                  : `${senderName} in #${channelLabel}`,
+                body: preview,
+                linkUrl,
+                referenceId: insertedMsg.id,
+              })
+            : Promise.resolve(),
+        ]);
+      }
+    } catch (notifErr) {
+      console.warn(
+        "[Chat POST] Non-blocking notification error:",
+        notifErr instanceof Error ? notifErr.message : notifErr
+      );
+    }
 
     return NextResponse.json(
       {

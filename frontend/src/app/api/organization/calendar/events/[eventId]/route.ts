@@ -5,6 +5,7 @@ import {
   requireOrgApiContext,
   UUID_REGEX,
 } from "@/lib/supabase/org-api";
+import { createOrganizationNotifications } from "@/lib/supabase/notifications-server";
 import {
   computeRemindAt,
   DEFAULT_REMINDER_MINUTES,
@@ -221,6 +222,7 @@ export async function PATCH(
     }
 
     // Sync attendees if attendee_ids was provided
+    let newlyAddedAttendeeIds: string[] = [];
     if (targetAttendeeIds !== null) {
       const { data: currentAttendeeRows } = await ctx.db
         .from("organization_event_attendees")
@@ -236,6 +238,7 @@ export async function PATCH(
       const targetSet = new Set(targetAttendeeIds);
 
       const toAdd = targetAttendeeIds.filter((id) => !currentIds.has(id));
+      newlyAddedAttendeeIds = toAdd;
       const toRemove = Array.from(currentIds).filter((id) => !targetSet.has(id));
 
       if (toRemove.length > 0) {
@@ -394,8 +397,95 @@ export async function PATCH(
       [updatedData as OrganizationEvent]
     );
 
+    const hydratedEvent = events[0] || (updatedData as OrganizationEvent);
+    const actorName =
+      ctx.currentMember.display_name?.trim() ||
+      ctx.currentMember.email.split("@")[0] ||
+      "A teammate";
+
+    const attendeeIdsForNotif =
+      targetAttendeeIds ??
+      (hydratedEvent.attendees?.map((a) => a.user_id) || []);
+
+    const whenLabel = updatedData.is_all_day
+      ? new Date(updatedData.start_at).toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+        })
+      : new Date(updatedData.start_at).toLocaleString("en-US", {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+        });
+
+    if (nextStatus === "cancelled" && existing.status !== "cancelled") {
+      await createOrganizationNotifications({
+        db: ctx.db,
+        organizationId: ctx.organizationId,
+        actorId: ctx.currentMember.id,
+        recipientIds: attendeeIdsForNotif,
+        type: "meeting_invite",
+        title: `Meeting cancelled: ${updatedData.title}`,
+        body: `${actorName} cancelled the meeting scheduled for ${whenLabel}.`,
+        linkUrl: "/organization/calendar",
+        referenceId: trimmedId,
+      });
+    } else if (nextStatus === "scheduled") {
+      if (newlyAddedAttendeeIds.length > 0) {
+        await createOrganizationNotifications({
+          db: ctx.db,
+          organizationId: ctx.organizationId,
+          actorId: ctx.currentMember.id,
+          recipientIds: newlyAddedAttendeeIds,
+          type: "meeting_invite",
+          title: `Meeting invite: ${updatedData.title}`,
+          body: `${actorName} invited you for ${whenLabel}.`,
+          linkUrl: `/organization/calendar?eventId=${trimmedId}`,
+          referenceId: trimmedId,
+        });
+      }
+
+      const timeChanged =
+        nextStartIso !== existing.start_at || nextEndIso !== existing.end_at;
+      const detailsChanged =
+        (updates.title !== undefined && updates.title !== existing.title) ||
+        (updates.description !== undefined &&
+          updates.description !== existing.description) ||
+        (updates.meeting_url !== undefined &&
+          updates.meeting_url !== existing.meeting_url) ||
+        (updates.is_all_day !== undefined &&
+          updates.is_all_day !== existing.is_all_day) ||
+        existing.status === "cancelled";
+
+      if (timeChanged || detailsChanged) {
+        const newlyAddedSet = new Set(newlyAddedAttendeeIds);
+        const existingAttendees = attendeeIdsForNotif.filter(
+          (id) => !newlyAddedSet.has(id)
+        );
+        if (existingAttendees.length > 0) {
+          await createOrganizationNotifications({
+            db: ctx.db,
+            organizationId: ctx.organizationId,
+            actorId: ctx.currentMember.id,
+            recipientIds: existingAttendees,
+            type: "meeting_invite",
+            title: timeChanged
+              ? `Meeting rescheduled: ${updatedData.title}`
+              : `Meeting updated: ${updatedData.title}`,
+            body: timeChanged
+              ? `${actorName} rescheduled this meeting to ${whenLabel}.`
+              : `${actorName} updated the details for this meeting (${whenLabel}).`,
+            linkUrl: "/organization/calendar",
+            referenceId: trimmedId,
+          });
+        }
+      }
+    }
+
     return NextResponse.json(
-      { success: true, event: events[0] || updatedData },
+      { success: true, event: hydratedEvent },
       { status: 200 }
     );
   } catch (err: unknown) {
@@ -422,7 +512,7 @@ export async function DELETE(
 
     const { data: existingData, error: fetchError } = await ctx.db
       .from("organization_events")
-      .select("id, created_by")
+      .select("id, title, start_at, is_all_day, created_by")
       .eq("id", trimmedId)
       .eq("organization_id", ctx.organizationId)
       .maybeSingle();
@@ -446,6 +536,17 @@ export async function DELETE(
       );
     }
 
+    // Fetch attendees before cascade delete so teammates can be notified
+    const { data: attendeeRows } = await ctx.db
+      .from("organization_event_attendees")
+      .select("user_id")
+      .eq("event_id", trimmedId)
+      .eq("organization_id", ctx.organizationId);
+
+    const attendeeIds = ((attendeeRows as { user_id: string }[]) || []).map(
+      (r) => r.user_id
+    );
+
     const { error: deleteError } = await ctx.db
       .from("organization_events")
       .delete()
@@ -457,6 +558,36 @@ export async function DELETE(
         return missingTableResponse("organization_events");
       }
       return NextResponse.json({ error: deleteError.message }, { status: 500 });
+    }
+
+    if (attendeeIds.length > 0) {
+      const actorName =
+        ctx.currentMember.display_name?.trim() ||
+        ctx.currentMember.email.split("@")[0] ||
+        "A teammate";
+      const whenLabel = existingData.is_all_day
+        ? new Date(existingData.start_at).toLocaleDateString("en-US", {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+          })
+        : new Date(existingData.start_at).toLocaleString("en-US", {
+            month: "short",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+          });
+      await createOrganizationNotifications({
+        db: ctx.db,
+        organizationId: ctx.organizationId,
+        actorId: ctx.currentMember.id,
+        recipientIds: attendeeIds,
+        type: "meeting_invite",
+        title: `Meeting cancelled: ${existingData.title}`,
+        body: `${actorName} cancelled the meeting scheduled for ${whenLabel}.`,
+        linkUrl: "/organization/calendar",
+        referenceId: trimmedId,
+      });
     }
 
     return NextResponse.json({ success: true, id: trimmedId }, { status: 200 });

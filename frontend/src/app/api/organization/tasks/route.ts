@@ -5,6 +5,7 @@ import {
   requireOrgApiContext,
   UUID_REGEX,
 } from "@/lib/supabase/org-api";
+import { createOrganizationNotifications } from "@/lib/supabase/notifications-server";
 import { OrgTaskPriority, OrgTaskStatus, OrgTaskSubtask } from "@/lib/supabase/types";
 
 const VALID_STATUSES: OrgTaskStatus[] = [
@@ -181,6 +182,27 @@ export async function POST(request: Request) {
         return missingTableResponse("organization_tasks");
       }
       return NextResponse.json({ error: insertError.message }, { status: 500 });
+    }
+
+    if (assigneeId && assigneeId !== ctx.currentMember.id && createdTask) {
+      const actorName =
+        ctx.currentMember.display_name?.trim() ||
+        ctx.currentMember.email.split("@")[0] ||
+        "A teammate";
+      const snippet = description ? description.slice(0, 140) : "";
+      await createOrganizationNotifications({
+        db: ctx.db,
+        organizationId: ctx.organizationId,
+        actorId: ctx.currentMember.id,
+        recipientIds: [assigneeId],
+        type: "task_assigned",
+        title: `New task assigned: ${createdTask.title}`,
+        body: snippet
+          ? `${actorName} assigned ${ticketCode}: ${snippet}`
+          : `${actorName} assigned ${ticketCode} (${priority} priority) to you.`,
+        linkUrl: `/organization/tasks?taskId=${createdTask.id}`,
+        referenceId: createdTask.id,
+      });
     }
 
     return NextResponse.json(
