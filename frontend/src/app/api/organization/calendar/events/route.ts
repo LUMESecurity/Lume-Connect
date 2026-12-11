@@ -4,6 +4,7 @@ import {
   missingTableResponse,
   requireOrgApiContext,
 } from "@/lib/supabase/org-api";
+import { createOrganizationNotifications } from "@/lib/supabase/notifications-server";
 import {
   computeRemindAt,
   DEFAULT_REMINDER_MINUTES,
@@ -208,6 +209,36 @@ export async function POST(request: Request) {
       ctx.currentMember.id,
       [eventRow]
     );
+
+    if (verifiedInvitees.length > 0) {
+      const actorName =
+        ctx.currentMember.display_name?.trim() ||
+        ctx.currentMember.email.split("@")[0] ||
+        "A teammate";
+      const whenLabel = isAllDay
+        ? new Date(timeRange.startIso).toLocaleDateString("en-US", {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+          })
+        : new Date(timeRange.startIso).toLocaleString("en-US", {
+            month: "short",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+          });
+      await createOrganizationNotifications({
+        db: ctx.db,
+        organizationId: ctx.organizationId,
+        actorId: ctx.currentMember.id,
+        recipientIds: verifiedInvitees,
+        type: "meeting_invite",
+        title: `Meeting invite: ${eventRow.title}`,
+        body: `${actorName} invited you for ${whenLabel}.`,
+        linkUrl: `/organization/calendar?eventId=${eventRow.id}`,
+        referenceId: eventRow.id,
+      });
+    }
 
     return NextResponse.json(
       { success: true, event: events[0] || eventRow },

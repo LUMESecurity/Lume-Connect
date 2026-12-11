@@ -24,7 +24,7 @@ export const WORKSPACE_NAV_ITEMS: {
   {
     id: "activity",
     label: "Activity",
-    href: "/organization/dashboard?view=activity",
+    href: "/organization/activity",
     icon: Bell,
   },
   {
@@ -78,7 +78,7 @@ export function WorkspaceSidebar({
   activeNav,
   theme,
   onToggleTheme,
-  unreadCounts = { activity: 3, chat: 5 },
+  unreadCounts = {},
   mobileOpen = false,
   onCloseMobile,
 }: WorkspaceSidebarProps) {

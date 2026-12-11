@@ -1,7 +1,8 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import {
   getCurrentUser,
   getVerifiedSession,
@@ -13,6 +14,9 @@ import {
 } from "@/lib/supabase/presence";
 import {
   AuthUser,
+  ChatChannel,
+  NotificationType,
+  OrganizationNotification,
   PresenceStatus,
   WorkspaceNavId,
   WorkspaceTheme,
@@ -27,9 +31,15 @@ import {
   WorkspaceSidebar,
 } from "@/components/WorkspaceSidebar";
 import {
+  AtSign,
+  Bell,
+  Calendar,
+  CheckSquare,
   ChevronDown,
+  Clock,
   LogOut,
   Menu,
+  MessageSquare,
   Search,
   X,
 } from "lucide-react";
@@ -65,6 +75,56 @@ function isValidNavId(val: string | null): val is WorkspaceNavId {
   );
 }
 
+function getToastIconMeta(type: NotificationType) {
+  switch (type) {
+    case "mention":
+      return {
+        icon: AtSign,
+        badgeClass:
+          "bg-[#0057FF]/10 text-[#0057FF] dark:bg-[#0057FF]/20 dark:text-[#60A5FA]",
+      };
+    case "message":
+      return {
+        icon: MessageSquare,
+        badgeClass:
+          "bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400",
+      };
+    case "meeting_invite":
+      return {
+        icon: Calendar,
+        badgeClass:
+          "bg-purple-50 text-purple-600 dark:bg-purple-950/60 dark:text-purple-400",
+      };
+    case "meeting_reminder":
+      return {
+        icon: Clock,
+        badgeClass:
+          "bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400",
+      };
+    case "task_assigned":
+      return {
+        icon: CheckSquare,
+        badgeClass:
+          "bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F]",
+      };
+    default:
+      return {
+        icon: Bell,
+        badgeClass:
+          "bg-[#0057FF]/10 text-[#0057FF] dark:bg-[#0057FF]/20 dark:text-[#60A5FA]",
+      };
+  }
+}
+
+function resolveSafeNotificationHref(linkUrl?: string | null): string {
+  if (!linkUrl || typeof linkUrl !== "string") return "/organization/activity";
+  const trimmed = linkUrl.trim();
+  if (!trimmed.startsWith("/organization/")) {
+    return "/organization/activity";
+  }
+  return trimmed;
+}
+
 function WorkspaceShellInner({
   user,
   theme,
@@ -82,7 +142,9 @@ function WorkspaceShellInner({
   const viewParam = searchParams.get("view");
   const isChatRoute = pathname.startsWith("/organization/chat");
 
-  const activeNav: WorkspaceNavId = pathname.startsWith("/organization/tasks")
+  const activeNav: WorkspaceNavId = pathname.startsWith("/organization/activity")
+    ? "activity"
+    : pathname.startsWith("/organization/tasks")
     ? "tasks"
     : pathname.startsWith("/organization/calendar")
     ? "calendar"
@@ -102,6 +164,230 @@ function WorkspaceShellInner({
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const statusMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Live sidebar unread counts & global toast state
+  const [activityUnreadCount, setActivityUnreadCount] = useState(0);
+  const [chatUnreadCount, setChatUnreadCount] = useState(0);
+  const [memberId, setMemberId] = useState<string | null>(null);
+  const [orgId, setOrgId] = useState<string | null>(null);
+  const [toastNotification, setToastNotification] =
+    useState<OrganizationNotification | null>(null);
+  const seenToastIdsRef = useRef<Set<string>>(new Set());
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chatRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const refreshUnreadCounts = useCallback(async () => {
+    try {
+      const [notifRes, channelsRes] = await Promise.all([
+        fetch("/api/organization/notifications", { cache: "no-store" }),
+        fetch("/api/organization/chat/channels", { cache: "no-store" }),
+      ]);
+
+      let fallbackChatUnread = 0;
+
+      if (notifRes.ok) {
+        const notifJson = await notifRes.json().catch(() => ({}));
+        if (typeof notifJson.unreadCount === "number") {
+          setActivityUnreadCount(notifJson.unreadCount);
+        }
+        if (typeof notifJson.chatUnreadCount === "number") {
+          fallbackChatUnread = notifJson.chatUnreadCount;
+        }
+        if (notifJson.memberId) {
+          setMemberId(notifJson.memberId);
+        }
+        if (notifJson.organizationId) {
+          setOrgId(notifJson.organizationId);
+        }
+      }
+
+      if (channelsRes.ok) {
+        const channelsJson = await channelsRes.json().catch(() => ({}));
+        const list = (channelsJson.channels as ChatChannel[]) || [];
+        const totalChatUnread = list.reduce(
+          (sum, ch) => sum + (ch.unread_count || 0),
+          0
+        );
+        setChatUnreadCount(totalChatUnread);
+        if (channelsJson.currentMember?.id) {
+          setMemberId((prev) => prev || channelsJson.currentMember.id);
+        }
+        if (channelsJson.organizationId) {
+          setOrgId((prev) => prev || channelsJson.organizationId);
+        }
+      } else if (notifRes.ok) {
+        setChatUnreadCount(fallbackChatUnread);
+      }
+    } catch {
+      // Non-blocking background refresh
+    }
+  }, []);
+
+  const refreshChatUnreadOnly = useCallback(async () => {
+    try {
+      const res = await fetch("/api/organization/chat/channels", {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const json = await res.json().catch(() => ({}));
+      const list = (json.channels as ChatChannel[]) || [];
+      setChatUnreadCount(
+        list.reduce((sum, ch) => sum + (ch.unread_count || 0), 0)
+      );
+    } catch {
+      // Non-blocking
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) {
+        void refreshUnreadCounts();
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [user, refreshUnreadCounts]);
+
+  // Listen for in-app read updates from Activity or Chat pages
+  useEffect(() => {
+    const handleNotifUpdated = () => {
+      void refreshUnreadCounts();
+    };
+    const handleChatReadUpdated = () => {
+      void refreshChatUnreadOnly();
+    };
+    window.addEventListener("lume:notifications-updated", handleNotifUpdated);
+    window.addEventListener("lume:chat-read-updated", handleChatReadUpdated);
+    return () => {
+      window.removeEventListener(
+        "lume:notifications-updated",
+        handleNotifUpdated
+      );
+      window.removeEventListener("lume:chat-read-updated", handleChatReadUpdated);
+    };
+  }, [refreshUnreadCounts, refreshChatUnreadOnly]);
+
+  // Realtime subscriptions for live notifications, toast alerts, and chat unread badge
+  useEffect(() => {
+    if (!memberId || !isSupabaseConfigured()) return;
+    const supabase = createClient();
+
+    const channel = supabase
+      .channel(`org-notifications:${memberId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "organization_notifications",
+          filter: `recipient_id=eq.${memberId}`,
+        },
+        (payload) => {
+          const incoming = payload.new as OrganizationNotification | undefined;
+          if (incoming && incoming.id && !seenToastIdsRef.current.has(incoming.id)) {
+            seenToastIdsRef.current.add(incoming.id);
+            if (!incoming.read_at) {
+              setActivityUnreadCount((prev) => prev + 1);
+              setToastNotification(incoming);
+              if (toastTimerRef.current) {
+                clearTimeout(toastTimerRef.current);
+              }
+              toastTimerRef.current = setTimeout(() => {
+                setToastNotification(null);
+              }, 7000);
+            }
+            window.dispatchEvent(
+              new CustomEvent("lume:notification-received", { detail: incoming })
+            );
+          }
+          void refreshUnreadCounts();
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "organization_notifications",
+          filter: `recipient_id=eq.${memberId}`,
+        },
+        () => {
+          window.dispatchEvent(new Event("lume:notifications-updated"));
+          void refreshUnreadCounts();
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "chat_read_receipts",
+          filter: `member_id=eq.${memberId}`,
+        },
+        () => {
+          if (chatRefreshTimerRef.current) {
+            clearTimeout(chatRefreshTimerRef.current);
+          }
+          chatRefreshTimerRef.current = setTimeout(() => {
+            void refreshChatUnreadOnly();
+          }, 250);
+        }
+      );
+
+    if (orgId) {
+      channel.on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "chat_messages",
+          filter: `organization_id=eq.${orgId}`,
+        },
+        () => {
+          if (chatRefreshTimerRef.current) {
+            clearTimeout(chatRefreshTimerRef.current);
+          }
+          chatRefreshTimerRef.current = setTimeout(() => {
+            void refreshChatUnreadOnly();
+          }, 250);
+        }
+      );
+    }
+
+    channel.subscribe();
+
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (chatRefreshTimerRef.current) clearTimeout(chatRefreshTimerRef.current);
+      void supabase.removeChannel(channel);
+    };
+  }, [memberId, orgId, refreshUnreadCounts, refreshChatUnreadOnly]);
+
+  const handleClickToast = async (notif: OrganizationNotification) => {
+    setToastNotification(null);
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    const targetUrl = resolveSafeNotificationHref(notif.link_url);
+    if (!notif.read_at) {
+      setActivityUnreadCount((prev) => Math.max(0, prev - 1));
+      try {
+        await fetch("/api/organization/notifications", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: notif.id }),
+        });
+        window.dispatchEvent(new Event("lume:notifications-updated"));
+      } catch {
+        // Non-blocking
+      }
+    }
+    router.push(targetUrl);
+  };
 
   // Close presence dropdown on outside click
   useEffect(() => {
@@ -322,6 +608,10 @@ function WorkspaceShellInner({
           activeNav={activeNav}
           theme={theme}
           onToggleTheme={onToggleTheme}
+          unreadCounts={{
+            activity: activityUnreadCount,
+            chat: chatUnreadCount,
+          }}
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
         />
@@ -434,6 +724,59 @@ function WorkspaceShellInner({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Real-Time Notification Toast Alert */}
+      {toastNotification && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 w-full max-w-sm px-4 sm:px-0 pointer-events-none"
+        >
+          {(() => {
+            const meta = getToastIconMeta(toastNotification.type);
+            const ToastIcon = meta.icon;
+            return (
+              <div
+                onClick={() => void handleClickToast(toastNotification)}
+                className="pointer-events-auto group flex items-start gap-3 p-4 rounded-2xl bg-[var(--bg-surface)] border border-[#0057FF]/30 dark:border-[#0057FF]/40 shadow-2xl cursor-pointer hover:border-[#0057FF] transition-all"
+              >
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${meta.badgeClass}`}
+                >
+                  <ToastIcon className="w-4 h-4" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-[#0057FF] flex-shrink-0" />
+                    <p className="text-xs font-bold text-[var(--text-primary)] truncate">
+                      {toastNotification.title}
+                    </p>
+                  </div>
+                  {toastNotification.body && (
+                    <p className="text-xs text-[#64748B] dark:text-[#CBD5E1] line-clamp-2 mt-1">
+                      {toastNotification.body}
+                    </p>
+                  )}
+                  <span className="inline-block mt-1.5 text-[11px] font-semibold text-[#0057FF] dark:text-[#60A5FA] group-hover:underline">
+                    Open &rarr;
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setToastNotification(null);
+                  }}
+                  className="p-1 rounded-lg text-[#64748B] hover:text-[#243354] hover:bg-[#F5EBE0]/60 dark:text-[#CBD5E1] dark:hover:text-[#F8FAFC] dark:hover:bg-[#243354] cursor-pointer"
+                  aria-label="Dismiss notification"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            );
+          })()}
         </div>
       )}
     </div>

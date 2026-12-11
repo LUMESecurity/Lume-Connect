@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import {
   CalendarViewMode,
@@ -57,7 +58,11 @@ function formatHourLabel(hour: number): string {
   return d.toLocaleTimeString([], { hour: "numeric" });
 }
 
-export default function OrganizationCalendarPage() {
+function OrganizationCalendarContent() {
+  const searchParams = useSearchParams();
+  const requestedEventId = searchParams.get("eventId");
+  const handledEventParamRef = useRef<string | null>(null);
+
   const [viewMode, setViewMode] = useState<CalendarViewMode>("month");
   const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
   const [showCancelled, setShowCancelled] = useState(true);
@@ -289,11 +294,24 @@ export default function OrganizationCalendarPage() {
     setModalOpen(true);
   };
 
-  const openViewModal = (ev: OrganizationEvent) => {
+  const openViewModal = useCallback((ev: OrganizationEvent) => {
     setSelectedEvent(ev);
     setModalMode("view");
     setModalOpen(true);
-  };
+  }, []);
+
+  // Handle ?eventId= query parameter gracefully (ignore stale/deleted event IDs)
+  useEffect(() => {
+    if (loading || !requestedEventId) return;
+    if (handledEventParamRef.current === requestedEventId) return;
+    handledEventParamRef.current = requestedEventId;
+    const match = events.find((ev) => ev.id === requestedEventId);
+    if (match) {
+      void Promise.resolve().then(() => {
+        openViewModal(match);
+      });
+    }
+  }, [loading, requestedEventId, events, openViewModal]);
 
   const handleOpenEventById = (eventId: string) => {
     const match = events.find((ev) => ev.id === eventId);
@@ -1096,5 +1114,19 @@ export default function OrganizationCalendarPage() {
         }}
       />
     </div>
+  );
+}
+
+export default function OrganizationCalendarPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="p-6 text-xs text-slate-500 dark:text-slate-400">
+          Loading organization calendar...
+        </div>
+      }
+    >
+      <OrganizationCalendarContent />
+    </Suspense>
   );
 }

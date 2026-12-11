@@ -125,6 +125,8 @@ function DashboardContent() {
   useEffect(() => {
     if (viewParam === "calendar") {
       router.replace("/organization/calendar");
+    } else if (viewParam === "activity") {
+      router.replace("/organization/activity");
     }
   }, [viewParam, router]);
 
@@ -215,7 +217,26 @@ function DashboardContent() {
       </div>
 
       {/* Quick Action Navigation Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+        <Link
+          href="/organization/activity"
+          className="group bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] hover:border-[#0057FF] p-5 shadow-2xs hover:shadow-md transition-all flex items-center justify-between"
+        >
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-[#0057FF]/10 text-[#0057FF] dark:bg-[#0057FF]/20 dark:text-[#60A5FA] group-hover:bg-[#0057FF] group-hover:text-white flex items-center justify-center transition-colors">
+              <Bell className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-[var(--text-primary)] group-hover:text-[#0057FF] dark:group-hover:text-[#60A5FA] transition-colors">
+                Activity &amp; Notifications
+              </h3>
+              <p className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
+                Mentions, invites &amp; task alerts
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-[#94A3B8] group-hover:text-[#0057FF] group-hover:translate-x-1 transition-all" />
+        </Link>
         <Link
           href="/organization/profile"
           className="group bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] hover:border-[#D9B68F] p-5 shadow-2xs hover:shadow-md transition-all flex items-center justify-between"

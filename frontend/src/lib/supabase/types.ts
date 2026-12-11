@@ -248,4 +248,31 @@ export interface OrganizationEvent {
   > | null;
 }
 
+/* =========================================================================
+   Ticket 1.11: Real-Time Workspace Notifications & Activity Feed Types
+   ========================================================================= */
+
+export type NotificationType =
+  | "message"
+  | "mention"
+  | "meeting_invite"
+  | "meeting_reminder"
+  | "task_assigned";
+
+export interface OrganizationNotification {
+  id: string;
+  organization_id: string;
+  recipient_id: string;
+  actor_id?: string | null;
+  type: NotificationType;
+  title: string;
+  body?: string | null;
+  link_url?: string | null;
+  reference_id?: string | null;
+  read_at?: string | null;
+  created_at: string;
+  actor_name?: string | null;
+  actor_avatar?: string | null;
+}
+
 
