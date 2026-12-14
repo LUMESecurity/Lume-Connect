@@ -5,7 +5,11 @@ import {
   requireOrgApiContext,
   UUID_REGEX,
 } from "@/lib/supabase/org-api";
-import { mapPresenceToOnlineStatus } from "@/lib/supabase/chat-server";
+import {
+  filterActiveOrgMemberIds,
+  isOrgAdmin,
+  mapPresenceToOnlineStatus,
+} from "@/lib/supabase/chat-server";
 import {
   ChatChannel,
   ChatTeammate,
@@ -125,7 +129,7 @@ export async function GET(request: Request) {
         allChannels = [generalChannel as ChatChannel, ...allChannels];
       }
     } else {
-      // Ensure current member is included in #general
+      // Ensure current member is included in #general without overwriting admin role
       const general = allChannels.find(
         (c) => c.type === "group" && c.name?.toLowerCase() === "general"
       );
@@ -134,9 +138,9 @@ export async function GET(request: Request) {
           {
             channel_id: general.id,
             member_id: ctx.currentMember.id,
-            role: "member",
+            role: isOrgAdmin(ctx) ? "admin" : "member",
           },
-          { onConflict: "channel_id,member_id" }
+          { onConflict: "channel_id,member_id", ignoreDuplicates: true }
         );
       }
     }
@@ -155,11 +159,11 @@ export async function GET(request: Request) {
     const [
       { data: membershipsData, error: memListErr },
       { data: receiptsData },
-      { data: recentMessagesData },
+      messagesQueryRes,
     ] = await Promise.all([
       ctx.db
         .from("chat_channel_members")
-        .select("channel_id, member_id")
+        .select("channel_id, member_id, role")
         .in("channel_id", channelIds),
       ctx.db
         .from("chat_read_receipts")
@@ -168,22 +172,51 @@ export async function GET(request: Request) {
         .in("channel_id", channelIds),
       ctx.db
         .from("chat_messages")
-        .select("id, channel_id, sender_id, content, deleted_at, created_at")
+        .select("id, channel_id, sender_id, content, mentions, deleted_at, created_at")
         .in("channel_id", channelIds)
         .order("created_at", { ascending: false })
         .limit(500),
     ]);
+
+    let recentMessagesData = messagesQueryRes.data as Array<{
+      id: string;
+      channel_id: string;
+      sender_id?: string | null;
+      content: string;
+      mentions?: string[] | null;
+      deleted_at?: string | null;
+      created_at: string;
+    }> | null;
+
+    if (messagesQueryRes.error && isMissingTableError(messagesQueryRes.error)) {
+      // Fallback when mentions column has not been migrated yet
+      const fallbackMsgs = await ctx.db
+        .from("chat_messages")
+        .select("id, channel_id, sender_id, content, deleted_at, created_at")
+        .in("channel_id", channelIds)
+        .order("created_at", { ascending: false })
+        .limit(500);
+      recentMessagesData = (fallbackMsgs.data || []) as typeof recentMessagesData;
+    }
 
     if (memListErr && isMissingTableError(memListErr)) {
       return missingTableResponse("chat_channel_members");
     }
 
     const membersByChannel = new Map<string, string[]>();
-    for (const row of membershipsData || []) {
+    const myRoleByChannel = new Map<string, string>();
+    for (const row of (membershipsData as Array<{
+      channel_id: string;
+      member_id: string;
+      role?: string;
+    }>) || []) {
       if (!membersByChannel.has(row.channel_id)) {
         membersByChannel.set(row.channel_id, []);
       }
       membersByChannel.get(row.channel_id)!.push(row.member_id);
+      if (row.member_id === ctx.currentMember.id && row.role) {
+        myRoleByChannel.set(row.channel_id, row.role);
+      }
     }
 
     const receiptByChannel = new Map<string, string>();
@@ -194,6 +227,7 @@ export async function GET(request: Request) {
     }
 
     const unreadByChannel = new Map<string, number>();
+    const unreadMentionsByChannel = new Map<string, number>();
     const lastMessageByChannel = new Map<
       string,
       { preview: string; created_at: string }
@@ -209,11 +243,23 @@ export async function GET(request: Request) {
 
       if (msg.sender_id && msg.sender_id !== ctx.currentMember.id && !msg.deleted_at) {
         const lastReadAt = receiptByChannel.get(msg.channel_id);
-        if (!lastReadAt || new Date(msg.created_at).getTime() > new Date(lastReadAt).getTime()) {
+        const isUnread =
+          !lastReadAt ||
+          new Date(msg.created_at).getTime() > new Date(lastReadAt).getTime();
+        if (isUnread) {
           unreadByChannel.set(
             msg.channel_id,
             (unreadByChannel.get(msg.channel_id) || 0) + 1
           );
+          if (
+            Array.isArray(msg.mentions) &&
+            msg.mentions.includes(ctx.currentMember.id)
+          ) {
+            unreadMentionsByChannel.set(
+              msg.channel_id,
+              (unreadMentionsByChannel.get(msg.channel_id) || 0) + 1
+            );
+          }
         }
       }
     }
@@ -239,7 +285,9 @@ export async function GET(request: Request) {
           ...ch,
           member_ids: memberIds,
           member_count: memberIds.length,
+          my_role: myRoleByChannel.get(ch.id) || "member",
           unread_count: unreadByChannel.get(ch.id) || 0,
+          unread_mention_count: unreadMentionsByChannel.get(ch.id) || 0,
           peer_member: peerMember,
           last_message_preview: lastMsg?.preview || null,
           last_message_at: lastMsg?.created_at || ch.updated_at,
@@ -396,6 +444,32 @@ export async function POST(request: Request) {
     const normalizedName = rawName.replace(/^#/, "").trim();
     const description =
       typeof body.description === "string" ? body.description.trim() : "";
+    const rawTeamId = body.teamId ?? body.team_id ?? null;
+    let validatedTeamId: string | null = null;
+
+    if (typeof rawTeamId === "string" && rawTeamId.trim()) {
+      const cleanTeamId = rawTeamId.trim();
+      if (!UUID_REGEX.test(cleanTeamId)) {
+        return NextResponse.json({ error: "Invalid team ID." }, { status: 400 });
+      }
+      const { data: teamRow, error: teamErr } = await ctx.db
+        .from("organization_teams")
+        .select("id")
+        .eq("id", cleanTeamId)
+        .eq("organization_id", ctx.organizationId)
+        .maybeSingle();
+
+      if (teamErr && isMissingTableError(teamErr)) {
+        return missingTableResponse("organization_teams");
+      }
+      if (!teamRow) {
+        return NextResponse.json(
+          { error: "Selected team not found in this organization." },
+          { status: 404 }
+        );
+      }
+      validatedTeamId = cleanTeamId;
+    }
 
     if (!normalizedName) {
       return NextResponse.json(
@@ -404,43 +478,36 @@ export async function POST(request: Request) {
       );
     }
 
-    const requestedIds = Array.isArray(body.memberIds)
-      ? body.memberIds.filter(
-          (id: unknown): id is string => typeof id === "string" && UUID_REGEX.test(id)
-        )
-      : [];
-
-    let validMemberIds = [ctx.currentMember.id];
-    if (requestedIds.length > 0) {
-      const { data: orgMembers } = await ctx.db
-        .from("organization_members")
-        .select("id")
-        .eq("organization_id", ctx.organizationId)
-        .neq("status", "deactivated")
-        .in("id", requestedIds);
-
-      for (const row of orgMembers || []) {
-        if (!validMemberIds.includes(row.id)) {
-          validMemberIds.push(row.id);
-        }
-      }
-    }
+    const requestedIds = Array.isArray(body.memberIds) ? body.memberIds : [];
+    const activeValidIds = await filterActiveOrgMemberIds(
+      ctx.db,
+      ctx.organizationId,
+      requestedIds
+    );
+    const validMemberIds = Array.from(
+      new Set([ctx.currentMember.id, ...activeValidIds])
+    );
 
     const now = new Date().toISOString();
+    const insertPayload: Record<string, unknown> = {
+      organization_id: ctx.organizationId,
+      name: normalizedName,
+      description: description || null,
+      type: "group",
+      direct_key: null,
+      created_by: UUID_REGEX.test(ctx.session.user?.id || "")
+        ? ctx.session.user!.id
+        : null,
+      created_at: now,
+      updated_at: now,
+    };
+    if (validatedTeamId) {
+      insertPayload.team_id = validatedTeamId;
+    }
+
     const { data: createdGroup, error: groupErr } = await ctx.db
       .from("chat_channels")
-      .insert({
-        organization_id: ctx.organizationId,
-        name: normalizedName,
-        description: description || null,
-        type: "group",
-        direct_key: null,
-        created_by: UUID_REGEX.test(ctx.session.user?.id || "")
-          ? ctx.session.user!.id
-          : null,
-        created_at: now,
-        updated_at: now,
-      })
+      .insert(insertPayload)
       .select("*")
       .single();
 
@@ -451,7 +518,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: groupErr.message }, { status: 500 });
     }
 
-    validMemberIds = Array.from(new Set(validMemberIds));
     await ctx.db.from("chat_channel_members").upsert(
       validMemberIds.map((memberId) => ({
         channel_id: createdGroup.id,
@@ -468,7 +534,9 @@ export async function POST(request: Request) {
           ...createdGroup,
           member_ids: validMemberIds,
           member_count: validMemberIds.length,
+          my_role: "admin",
           unread_count: 0,
+          unread_mention_count: 0,
         },
       },
       { status: 201 }

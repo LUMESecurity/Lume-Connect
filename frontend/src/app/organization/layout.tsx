@@ -27,9 +27,9 @@ import {
   PresenceBadge,
 } from "@/components/PresenceBadge";
 import {
-  WORKSPACE_NAV_ITEMS,
   WorkspaceSidebar,
 } from "@/components/WorkspaceSidebar";
+import { GlobalSearchModal } from "@/components/search/GlobalSearchModal";
 import {
   AtSign,
   Bell,
@@ -156,13 +156,12 @@ function WorkspaceShellInner({
     ? viewParam
     : "activity";
 
-  const { currentStatus, setPresenceStatus, members, isConnected } =
+  const { currentStatus, setPresenceStatus, isConnected } =
     useWorkspacePresence();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
-  const [searchTerm, setSearchTerm] = useState("");
   const statusMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Live sidebar unread counts & global toast state
@@ -429,15 +428,6 @@ function WorkspaceShellInner({
   const displayName = user?.name || user?.email || "Organization";
   const avatarInitial = displayName.charAt(0).toUpperCase();
 
-  const filteredNav = WORKSPACE_NAV_ITEMS.filter((item) =>
-    item.label.toLowerCase().includes(searchTerm.toLowerCase())
-  );
-  const filteredMembers = members.filter(
-    (m) =>
-      m.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      m.email.toLowerCase().includes(searchTerm.toLowerCase())
-  );
-
   return (
     <div
       className={`${
@@ -627,105 +617,11 @@ function WorkspaceShellInner({
         )}
       </div>
 
-      {/* Global Search Quick Palette Modal */}
-      {searchModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-slate-950/50 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Global workspace search"
-          onClick={() => setSearchModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-lg rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center gap-3 px-4 py-3 border-b border-[var(--border-subtle)]">
-              <Search className="w-4 h-4 text-[#243354] dark:text-[#D9B68F]" />
-              <input
-                type="text"
-                autoFocus
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Jump to workspace tool or teammate..."
-                className="flex-1 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[#64748B] dark:placeholder:text-[#CBD5E1] focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => setSearchModalOpen(false)}
-                className="p-1 rounded-lg text-[#64748B] hover:text-[#243354] dark:text-[#CBD5E1] dark:hover:text-[#F8FAFC] cursor-pointer"
-                aria-label="Close search"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-3 max-h-80 overflow-y-auto space-y-4">
-              <div>
-                <div className="px-2 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#CBD5E1]">
-                  Workspace Navigation
-                </div>
-                <div className="space-y-1">
-                  {filteredNav.map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setSearchModalOpen(false);
-                          router.push(item.href);
-                        }}
-                        className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] hover:bg-[#F5EBE0] hover:text-[#243354] dark:hover:bg-[#243354] dark:hover:text-[#D9B68F] transition-colors cursor-pointer"
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <Icon className="w-4 h-4" />
-                          <span>{item.label}</span>
-                        </span>
-                        <span className="text-[10px] text-[#64748B] dark:text-[#CBD5E1]">Open</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <div className="px-2 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#CBD5E1]">
-                  Teammates Online ({filteredMembers.length})
-                </div>
-                <div className="space-y-1">
-                  {filteredMembers.length > 0 ? (
-                    filteredMembers.map((member) => (
-                      <div
-                        key={member.userId}
-                        className="flex items-center justify-between px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-[var(--text-primary)] truncate">
-                            {member.name}
-                          </div>
-                          <div className="text-[11px] text-[#64748B] dark:text-[#CBD5E1] truncate">
-                            {member.email}
-                          </div>
-                        </div>
-                        <PresenceBadge
-                          status={member.status}
-                          variant="pill"
-                          size="sm"
-                        />
-                      </div>
-                    ))
-                  ) : (
-                    <div className="px-3 py-2 text-xs text-[#64748B] dark:text-[#CBD5E1]">
-                      No matching teammates found.
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Global Search Command Palette Modal */}
+      <GlobalSearchModal
+        open={searchModalOpen}
+        onClose={() => setSearchModalOpen(false)}
+      />
 
       {/* Real-Time Notification Toast Alert */}
       {toastNotification && (
