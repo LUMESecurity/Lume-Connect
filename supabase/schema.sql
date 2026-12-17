@@ -1,5 +1,5 @@
 -- =========================================================
--- TravLume Connect - Complete Database Schema
+-- Lume Connect - Complete Database Schema
 -- Run this in your Supabase SQL Editor:
 -- https://supabase.com/dashboard/project/ujhuxmfsvfnnmrspgkqc/sql/new
 -- =========================================================
@@ -128,6 +128,8 @@ CREATE TABLE IF NOT EXISTS public.organization_members (
 
 -- Ensure columns exist when upgrading existing organization_members tables
 ALTER TABLE public.organization_members
+    ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE,
+    ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
     ADD COLUMN IF NOT EXISTS display_name TEXT,
     ADD COLUMN IF NOT EXISTS job_title TEXT,
     ADD COLUMN IF NOT EXISTS phone TEXT,
@@ -382,6 +384,8 @@ CREATE TABLE IF NOT EXISTS public.user_presence (
 
 -- Ensure presence columns exist when upgrading existing user_presence tables
 ALTER TABLE public.user_presence
+    ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE;
+ALTER TABLE public.user_presence
     ADD COLUMN IF NOT EXISTS presence_status TEXT NOT NULL DEFAULT 'available';
 ALTER TABLE public.user_presence
     ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now());
@@ -521,6 +525,9 @@ CREATE TABLE IF NOT EXISTS public.organization_tasks (
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
+ALTER TABLE public.organization_tasks
+    ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE;
+
 CREATE INDEX IF NOT EXISTS idx_organization_tasks_org_status_pos
     ON public.organization_tasks(organization_id, status, position);
 CREATE INDEX IF NOT EXISTS idx_organization_tasks_org_assignee
@@ -590,6 +597,9 @@ CREATE TABLE IF NOT EXISTS public.chat_channels (
     CONSTRAINT uq_chat_channels_org_direct_key UNIQUE (organization_id, direct_key)
 );
 
+ALTER TABLE public.chat_channels
+    ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE;
+
 CREATE INDEX IF NOT EXISTS idx_chat_channels_org_updated
     ON public.chat_channels(organization_id, updated_at DESC);
 
@@ -643,6 +653,7 @@ ALTER TABLE public.chat_messages
     ADD COLUMN IF NOT EXISTS attachment_type TEXT;
 
 ALTER TABLE public.chat_messages REPLICA IDENTITY FULL;
+    ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE;
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_channel_created
     ON public.chat_messages(channel_id, created_at ASC);
@@ -977,6 +988,9 @@ CREATE TABLE IF NOT EXISTS public.organization_events (
     CONSTRAINT chk_organization_events_time_range CHECK (end_at >= start_at)
 );
 
+ALTER TABLE public.organization_events
+    ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE;
+
 CREATE INDEX IF NOT EXISTS idx_organization_events_org_range
     ON public.organization_events(organization_id, start_at, end_at);
 CREATE INDEX IF NOT EXISTS idx_organization_events_created_by
@@ -996,6 +1010,9 @@ CREATE TABLE IF NOT EXISTS public.organization_event_attendees (
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
     CONSTRAINT uq_organization_event_attendees UNIQUE (event_id, user_id)
 );
+
+ALTER TABLE public.organization_event_attendees
+    ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE;
 
 CREATE INDEX IF NOT EXISTS idx_organization_event_attendees_event
     ON public.organization_event_attendees(event_id);
@@ -1017,6 +1034,9 @@ CREATE TABLE IF NOT EXISTS public.organization_event_reminders (
     snoozed_until TIMESTAMP WITH TIME ZONE,
     CONSTRAINT uq_organization_event_reminders UNIQUE (event_id, user_id, minutes_before)
 );
+
+ALTER TABLE public.organization_event_reminders
+    ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE;
 
 CREATE INDEX IF NOT EXISTS idx_organization_event_reminders_user_remind
     ON public.organization_event_reminders(organization_id, user_id, remind_at);
@@ -1314,6 +1334,9 @@ CREATE TABLE IF NOT EXISTS public.organization_notifications (
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()
 );
 
+ALTER TABLE public.organization_notifications
+    ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE;
+
 CREATE INDEX IF NOT EXISTS idx_organization_notifications_recipient_read_created
     ON public.organization_notifications(recipient_id, read_at, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_organization_notifications_org_created
@@ -1365,3 +1388,333 @@ BEGIN
     END IF;
 END
 $$;
+
+-- =========================================================
+-- 10. Ticket 1.7: Teams, Channel Member Management & @Mentions
+-- =========================================================
+
+-- 10.1 Organization Teams
+CREATE TABLE IF NOT EXISTS public.organization_teams (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    description TEXT,
+    created_by UUID REFERENCES public.organization_members(id) ON DELETE SET NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+ALTER TABLE public.organization_teams
+    ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE,
+    ADD COLUMN IF NOT EXISTS description TEXT,
+    ADD COLUMN IF NOT EXISTS created_by UUID REFERENCES public.organization_members(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now());
+
+CREATE INDEX IF NOT EXISTS idx_organization_teams_org_id
+    ON public.organization_teams(organization_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_organization_teams_org_lower_name
+    ON public.organization_teams(organization_id, lower(name));
+
+ALTER TABLE public.organization_teams ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organization_teams REPLICA IDENTITY FULL;
+
+-- 10.2 Organization Team Members
+CREATE TABLE IF NOT EXISTS public.organization_team_members (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    team_id UUID NOT NULL REFERENCES public.organization_teams(id) ON DELETE CASCADE,
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    member_id UUID NOT NULL REFERENCES public.organization_members(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'member'
+        CHECK (role IN ('admin', 'member')),
+    joined_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    CONSTRAINT uq_organization_team_members UNIQUE (team_id, member_id)
+);
+
+ALTER TABLE public.organization_team_members
+    ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE,
+    ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'member',
+    ADD COLUMN IF NOT EXISTS joined_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now());
+
+CREATE INDEX IF NOT EXISTS idx_organization_team_members_team
+    ON public.organization_team_members(team_id);
+CREATE INDEX IF NOT EXISTS idx_organization_team_members_member
+    ON public.organization_team_members(member_id);
+CREATE INDEX IF NOT EXISTS idx_organization_team_members_org
+    ON public.organization_team_members(organization_id);
+
+ALTER TABLE public.organization_team_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organization_team_members REPLICA IDENTITY FULL;
+
+-- 10.3 Add team_id on chat_channels and mentions (UUID[]) on chat_messages
+ALTER TABLE public.chat_channels
+    ADD COLUMN IF NOT EXISTS team_id UUID REFERENCES public.organization_teams(id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_chat_channels_team_id
+    ON public.chat_channels(team_id);
+
+ALTER TABLE public.chat_messages
+    ADD COLUMN IF NOT EXISTS mentions UUID[] NOT NULL DEFAULT '{}';
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_mentions
+    ON public.chat_messages USING GIN (mentions);
+
+ALTER TABLE public.chat_channels REPLICA IDENTITY FULL;
+ALTER TABLE public.chat_channel_members REPLICA IDENTITY FULL;
+ALTER TABLE public.chat_messages REPLICA IDENTITY FULL;
+
+-- 10.4 RLS Policies for organization_teams
+DROP POLICY IF EXISTS "Org members can view same-org teams" ON public.organization_teams;
+DROP POLICY IF EXISTS "Org members can create same-org teams" ON public.organization_teams;
+DROP POLICY IF EXISTS "Team admins and org admins can update teams" ON public.organization_teams;
+DROP POLICY IF EXISTS "Team admins and org admins can delete teams" ON public.organization_teams;
+
+CREATE POLICY "Org members can view same-org teams"
+ON public.organization_teams
+FOR SELECT
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+);
+
+CREATE POLICY "Org members can create same-org teams"
+ON public.organization_teams
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+);
+
+CREATE POLICY "Team admins and org admins can update teams"
+ON public.organization_teams
+FOR UPDATE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND (
+        public.is_org_admin_for(organization_id)
+        OR created_by = public.current_user_member_id()
+        OR EXISTS (
+            SELECT 1 FROM public.organization_team_members tm
+            WHERE tm.team_id = organization_teams.id
+              AND tm.member_id = public.current_user_member_id()
+              AND tm.role = 'admin'
+        )
+    )
+)
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+);
+
+CREATE POLICY "Team admins and org admins can delete teams"
+ON public.organization_teams
+FOR DELETE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND (
+        public.is_org_admin_for(organization_id)
+        OR created_by = public.current_user_member_id()
+        OR EXISTS (
+            SELECT 1 FROM public.organization_team_members tm
+            WHERE tm.team_id = organization_teams.id
+              AND tm.member_id = public.current_user_member_id()
+              AND tm.role = 'admin'
+        )
+    )
+);
+
+-- 10.5 RLS Policies for organization_team_members
+DROP POLICY IF EXISTS "Org members can view same-org team members" ON public.organization_team_members;
+DROP POLICY IF EXISTS "Team admins and org admins can insert team members" ON public.organization_team_members;
+DROP POLICY IF EXISTS "Team admins and org admins can update team members" ON public.organization_team_members;
+DROP POLICY IF EXISTS "Team admins and org admins can delete team members" ON public.organization_team_members;
+
+CREATE POLICY "Org members can view same-org team members"
+ON public.organization_team_members
+FOR SELECT
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+);
+
+CREATE POLICY "Team admins and org admins can insert team members"
+ON public.organization_team_members
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    AND (
+        public.is_org_admin_for(organization_id)
+        OR EXISTS (
+            SELECT 1 FROM public.organization_teams t
+            WHERE t.id = organization_team_members.team_id
+              AND t.organization_id = organization_team_members.organization_id
+              AND t.created_by = public.current_user_member_id()
+        )
+        OR EXISTS (
+            SELECT 1 FROM public.organization_team_members tm
+            WHERE tm.team_id = organization_team_members.team_id
+              AND tm.member_id = public.current_user_member_id()
+              AND tm.role = 'admin'
+        )
+    )
+);
+
+CREATE POLICY "Team admins and org admins can update team members"
+ON public.organization_team_members
+FOR UPDATE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND (
+        public.is_org_admin_for(organization_id)
+        OR EXISTS (
+            SELECT 1 FROM public.organization_team_members tm
+            WHERE tm.team_id = organization_team_members.team_id
+              AND tm.member_id = public.current_user_member_id()
+              AND tm.role = 'admin'
+        )
+    )
+)
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+);
+
+CREATE POLICY "Team admins and org admins can delete team members"
+ON public.organization_team_members
+FOR DELETE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND (
+        member_id = public.current_user_member_id()
+        OR public.is_org_admin_for(organization_id)
+        OR EXISTS (
+            SELECT 1 FROM public.organization_team_members tm
+            WHERE tm.team_id = organization_team_members.team_id
+              AND tm.member_id = public.current_user_member_id()
+              AND tm.role = 'admin'
+        )
+    )
+);
+
+-- 10.6 Channel deletion & member management RLS policies
+DROP POLICY IF EXISTS "Channel admins and org admins can delete group channels" ON public.chat_channels;
+CREATE POLICY "Channel admins and org admins can delete group channels"
+ON public.chat_channels
+FOR DELETE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND type = 'group'
+    AND lower(coalesce(name, '')) <> 'general'
+    AND (
+        public.is_org_admin_for(organization_id)
+        OR EXISTS (
+            SELECT 1 FROM public.chat_channel_members ccm
+            WHERE ccm.channel_id = chat_channels.id
+              AND ccm.member_id = public.current_user_member_id()
+              AND ccm.role = 'admin'
+        )
+    )
+);
+
+DROP POLICY IF EXISTS "Channel admins and org admins can update channel members" ON public.chat_channel_members;
+CREATE POLICY "Channel admins and org admins can update channel members"
+ON public.chat_channel_members
+FOR UPDATE
+TO authenticated
+USING (
+    EXISTS (
+        SELECT 1 FROM public.chat_channels ch
+        WHERE ch.id = chat_channel_members.channel_id
+          AND ch.organization_id = public.current_user_organization_id()
+          AND (
+              public.is_org_admin_for(ch.organization_id)
+              OR EXISTS (
+                  SELECT 1 FROM public.chat_channel_members adm
+                  WHERE adm.channel_id = ch.id
+                    AND adm.member_id = public.current_user_member_id()
+                    AND adm.role = 'admin'
+              )
+          )
+    )
+);
+
+DROP POLICY IF EXISTS "Channel admins, org admins, or self can remove channel members" ON public.chat_channel_members;
+CREATE POLICY "Channel admins, org admins, or self can remove channel members"
+ON public.chat_channel_members
+FOR DELETE
+TO authenticated
+USING (
+    EXISTS (
+        SELECT 1 FROM public.chat_channels ch
+        WHERE ch.id = chat_channel_members.channel_id
+          AND ch.organization_id = public.current_user_organization_id()
+          AND (
+              chat_channel_members.member_id = public.current_user_member_id()
+              OR public.is_org_admin_for(ch.organization_id)
+              OR EXISTS (
+                  SELECT 1 FROM public.chat_channel_members adm
+                  WHERE adm.channel_id = ch.id
+                    AND adm.member_id = public.current_user_member_id()
+                    AND adm.role = 'admin'
+              )
+          )
+    )
+);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.organization_teams TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.organization_team_members TO authenticated;
+GRANT DELETE ON public.chat_channels TO authenticated;
+GRANT UPDATE, DELETE ON public.chat_channel_members TO authenticated;
+
+-- Register Teams and Channel Members in supabase_realtime publication
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+        FOREACH tbl IN ARRAY ARRAY[
+            'organization_teams',
+            'organization_team_members',
+            'chat_channel_members'
+        ]
+        LOOP
+            IF NOT EXISTS (
+                SELECT 1
+                FROM pg_publication_tables
+                WHERE pubname = 'supabase_realtime'
+                  AND schemaname = 'public'
+                  AND tablename = tbl
+            ) THEN
+                EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', tbl);
+            END IF;
+        END LOOP;
+    END IF;
+END
+$$;
+
+-- =========================================================
+-- 11. Ticket 1.12: Global Workspace Search & Discovery Indexes
+-- =========================================================
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_org_content_fts
+    ON public.chat_messages USING GIN (to_tsvector('simple', coalesce(content, '')));
+CREATE INDEX IF NOT EXISTS idx_chat_channels_org_lower_name
+    ON public.chat_channels(organization_id, lower(name));
+CREATE INDEX IF NOT EXISTS idx_organization_teams_org_lower_name
+    ON public.organization_teams(organization_id, lower(name));
+CREATE INDEX IF NOT EXISTS idx_organization_members_org_lower_name
+    ON public.organization_members(organization_id, lower(display_name));
+CREATE INDEX IF NOT EXISTS idx_organization_members_org_lower_email
+    ON public.organization_members(organization_id, lower(email));
+CREATE INDEX IF NOT EXISTS idx_organization_tasks_org_lower_title
+    ON public.organization_tasks(organization_id, lower(title));
+CREATE INDEX IF NOT EXISTS idx_organization_tasks_org_lower_ticket
+    ON public.organization_tasks(organization_id, lower(ticket_code));
+CREATE INDEX IF NOT EXISTS idx_organization_events_org_lower_title
+    ON public.organization_events(organization_id, lower(title));

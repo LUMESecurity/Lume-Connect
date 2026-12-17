@@ -117,9 +117,37 @@ export interface OrganizationTask {
 
 export type ChatChannelType = "group" | "direct";
 
+export interface OrganizationTeam {
+  id: string;
+  organization_id: string;
+  name: string;
+  description?: string | null;
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+  member_ids?: string[];
+  member_count?: number;
+  my_role?: "admin" | "member" | null;
+  members?: OrganizationTeamMember[];
+}
+
+export interface OrganizationTeamMember {
+  id: string;
+  team_id: string;
+  organization_id: string;
+  member_id: string;
+  role: "admin" | "member";
+  joined_at: string;
+  member?: Pick<
+    OrganizationMember,
+    "id" | "email" | "display_name" | "avatar_url" | "job_title" | "presence_status" | "status"
+  > | null;
+}
+
 export interface ChatChannel {
   id: string;
   organization_id: string;
+  team_id?: string | null;
   name?: string | null;
   description?: string | null;
   type: ChatChannelType;
@@ -129,7 +157,9 @@ export interface ChatChannel {
   updated_at: string;
   member_ids?: string[];
   member_count?: number;
+  my_role?: string | null;
   unread_count?: number;
+  unread_mention_count?: number;
   peer_member?: OrganizationMember | null;
   last_message_preview?: string | null;
   last_message_at?: string | null;
@@ -141,6 +171,10 @@ export interface ChatChannelMember {
   member_id: string;
   role: string;
   joined_at: string;
+  member?: Pick<
+    OrganizationMember,
+    "id" | "email" | "display_name" | "avatar_url" | "job_title" | "presence_status" | "status"
+  > | null;
 }
 
 export interface ChatReactionSummary {
@@ -180,6 +214,7 @@ export interface ChatMessage {
   attachment_name?: string | null;
   attachment_size?: number | null;
   attachment_type?: string | null;
+  mentions?: string[] | null;
   reply_to_id?: string | null;
   reply_to?: ChatReplyPreview | null;
   edited_at?: string | null;
@@ -287,6 +322,33 @@ export interface OrganizationNotification {
   created_at: string;
   actor_name?: string | null;
   actor_avatar?: string | null;
+}
+
+/* =========================================================================
+   Ticket 1.12: Global Workspace Search & Discovery Types
+   ========================================================================= */
+
+export type GlobalSearchCategory =
+  | "all"
+  | "messages"
+  | "people"
+  | "teams"
+  | "channels"
+  | "files"
+  | "tasks"
+  | "meetings";
+
+export type GlobalSearchResultType = Exclude<GlobalSearchCategory, "all">;
+
+export interface GlobalSearchResult {
+  id: string;
+  type: GlobalSearchResultType;
+  title: string;
+  subtitle?: string | null;
+  snippet?: string | null;
+  href: string;
+  badge?: string | null;
+  timestamp?: string | null;
 }
 
 
