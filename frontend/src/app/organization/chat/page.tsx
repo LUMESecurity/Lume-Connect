@@ -10,27 +10,110 @@ import {
   ChatReadReceipt,
   ChatTeammate,
   OrganizationMember,
+  OrganizationTeam,
 } from "@/lib/supabase/types";
+import { TeamModal } from "@/components/chat/TeamModal";
+import { ManageChannelModal } from "@/components/chat/ManageChannelModal";
 import {
   AlertTriangle,
+  AtSign,
   Check,
   CheckCheck,
+  ChevronDown,
   ChevronLeft,
+  Download,
+  Eye,
+  File as FileIcon,
+  FileText,
+  ChevronRight,
+  FolderKanban,
   Hash,
+  Image as ImageIcon,
   Loader2,
   MessageSquare,
+  Paperclip,
   Pencil,
   Plus,
   Reply,
   Search,
   Send,
+  Settings,
   SmilePlus,
   Trash2,
+  UploadCloud,
   Users,
   X,
 } from "lucide-react";
 
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "🎉", "🚀", "👀"] as const;
+const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25MB
+
+const TEXT_EXTENSIONS = new Set([
+  "txt",
+  "md",
+  "csv",
+  "json",
+  "log",
+  "ts",
+  "tsx",
+  "js",
+  "jsx",
+  "py",
+  "sql",
+  "yml",
+  "yaml",
+  "xml",
+  "html",
+  "css",
+  "env",
+  "sh",
+]);
+
+function formatFileSize(bytes?: number | null): string {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) {
+    return "";
+  }
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+function getAttachmentKind(
+  mime?: string | null,
+  filename?: string | null
+): "image" | "pdf" | "text" | "other" {
+  const m = (mime || "").toLowerCase();
+  const ext = (filename || "").split(".").pop()?.toLowerCase() || "";
+
+  if (
+    m.startsWith("image/") ||
+    ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"].includes(ext)
+  ) {
+    return "image";
+  }
+  if (m === "application/pdf" || ext === "pdf") {
+    return "pdf";
+  }
+  if (
+    m.startsWith("text/") ||
+    m === "application/json" ||
+    m === "application/xml" ||
+    TEXT_EXTENSIONS.has(ext)
+  ) {
+    return "text";
+  }
+  return "other";
+}
+
+function getMessageAttachmentUrl(msg: ChatMessage, download = false): string {
+  const base =
+    msg.attachment_url ||
+    (msg.attachment_path ? `/api/organization/chat/attachments/${msg.id}` : "");
+  if (!base) return "";
+  if (!download) return base;
+  return base.includes("?") ? `${base}&download=1` : `${base}?download=1`;
+}
 
 function getInitials(name?: string | null): string {
   const clean = (name || "").trim();
@@ -76,16 +159,108 @@ function onlineLabel(status: "online" | "away" | "offline"): string {
   return "Offline";
 }
 
+function escapeRegExp(val: string): string {
+  return val.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function renderMessageWithMentions(
+  content: string,
+  teammates: ChatTeammate[],
+  currentMemberId?: string | null
+): React.ReactNode {
+  if (!content || teammates.length === 0) return content;
+
+  const tokenToMember = new Map<string, ChatTeammate>();
+  const tokens: string[] = [];
+
+  for (const t of teammates) {
+    const names = new Set<string>();
+    if (t.display_name?.trim()) {
+      names.add(t.display_name.trim());
+      const first = t.display_name.trim().split(/\s+/)[0];
+      if (first && first.length >= 2) names.add(first);
+    }
+    const emailPrefix = t.email.split("@")[0]?.trim();
+    if (emailPrefix && emailPrefix.length >= 2) {
+      names.add(emailPrefix);
+    }
+    for (const candidate of names) {
+      const key = candidate.toLowerCase();
+      if (!tokenToMember.has(key)) {
+        tokenToMember.set(key, t);
+        tokens.push(candidate);
+      }
+    }
+  }
+
+  if (tokens.length === 0) return content;
+
+  tokens.sort((a, b) => b.length - a.length);
+  const pattern = new RegExp(
+    `(^|[\\s(])(@(?:${tokens.map(escapeRegExp).join("|")}))(?=$|[\\s.,!?;:)'"\\]])`,
+    "gi"
+  );
+
+  const nodes: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = pattern.exec(content)) !== null) {
+    const prefix = match[1] || "";
+    const mentionText = match[2];
+    const matchStart = match.index + prefix.length;
+
+    if (matchStart > lastIndex) {
+      nodes.push(content.slice(lastIndex, matchStart));
+    }
+
+    const matchedMember = tokenToMember.get(mentionText.slice(1).toLowerCase());
+    const isMe = Boolean(
+      currentMemberId && matchedMember && matchedMember.id === currentMemberId
+    );
+
+    nodes.push(
+      <span
+        key={`${matchStart}-${mentionText}`}
+        className={`inline-block px-1 py-0.2 rounded-md font-semibold ${
+          isMe
+            ? "bg-[#D9B68F]/40 text-[#243354] dark:bg-[#D9B68F]/30 dark:text-[#D9B68F] ring-1 ring-[#D9B68F]/60"
+            : "bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F]"
+        }`}
+      >
+        {mentionText}
+      </span>
+    );
+
+    lastIndex = matchStart + mentionText.length;
+  }
+
+  if (lastIndex < content.length) {
+    nodes.push(content.slice(lastIndex));
+  }
+
+  return nodes.length > 0 ? nodes : content;
+}
+
 function OrganizationChatContent() {
   const searchParams = useSearchParams();
   const requestedChannelId = searchParams.get("channelId");
+  const requestedMessageId = searchParams.get("messageId");
+  const requestedMemberId = searchParams.get("memberId");
+  const requestedTeamId = searchParams.get("teamId");
   const handledChannelParamRef = useRef<string | null>(null);
+  const handledMessageParamRef = useRef<string | null>(null);
+  const handledMemberParamRef = useRef<string | null>(null);
+  const handledTeamParamRef = useRef<string | null>(null);
   const { members: livePresenceMembers } = useWorkspacePresence();
 
   // Directory & Channel state
   const [channels, setChannels] = useState<ChatChannel[]>([]);
+  const [teams, setTeams] = useState<OrganizationTeam[]>([]);
+  const [collapsedTeamIds, setCollapsedTeamIds] = useState<Record<string, boolean>>({});
   const [teammates, setTeammates] = useState<ChatTeammate[]>([]);
   const [currentMember, setCurrentMember] = useState<OrganizationMember | null>(null);
+  const [isOrgAdmin, setIsOrgAdmin] = useState(false);
   const [organizationId, setOrganizationId] = useState<string | null>(null);
   const [activeChannelId, setActiveChannelId] = useState<string | null>(null);
 
@@ -101,13 +276,32 @@ function OrganizationChatContent() {
   const [sidebarSearch, setSidebarSearch] = useState("");
   const [mobileShowThread, setMobileShowThread] = useState(false);
 
-  // Composer / Reply / Edit / Reactions
+  // Composer / Reply / Edit / Reactions / Attachments
+  // Composer / Reply / Edit / Reactions / @Mentions
   const [composerText, setComposerText] = useState("");
+  const [selectedMentionIds, setSelectedMentionIds] = useState<string[]>([]);
+  const [mentionMenu, setMentionMenu] = useState<{
+    open: boolean;
+    query: string;
+    startIndex: number;
+    endIndex: number;
+    activeIndex: number;
+  }>({ open: false, query: "", startIndex: 0, endIndex: 0, activeIndex: 0 });
   const [sending, setSending] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [previewAttachment, setPreviewAttachment] = useState<ChatMessage | null>(null);
+  const [textPreviewContent, setTextPreviewContent] = useState<string | null>(null);
+  const [loadingTextPreview, setLoadingTextPreview] = useState(false);
+  const [textPreviewError, setTextPreviewError] = useState<string | null>(null);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
   const [openPickerForMsgId, setOpenPickerForMsgId] = useState<string | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dragCounterRef = useRef<number>(0);
 
   // Typing indicators
   const [typingUsers, setTypingUsers] = useState<
@@ -116,12 +310,20 @@ function OrganizationChatContent() {
   const typingChannelRef = useRef<ReturnType<ReturnType<typeof createClient>["channel"]> | null>(null);
   const lastTypingEmitRef = useRef<number>(0);
 
-  // New Group Modal
+  // Modals: New Group Channel, Team, Manage Channel
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [groupDesc, setGroupDesc] = useState("");
+  const [newGroupTeamId, setNewGroupTeamId] = useState("");
   const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
   const [creatingGroup, setCreatingGroup] = useState(false);
+
+  const [teamModalState, setTeamModalState] = useState<{
+    open: boolean;
+    mode: "create" | "edit";
+    team: OrganizationTeam | null;
+  }>({ open: false, mode: "create", team: null });
+  const [manageChannelOpen, setManageChannelOpen] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -154,10 +356,10 @@ function OrganizationChatContent() {
     [enrichedTeammates]
   );
 
-  const groupChannels = useMemo(
+  const ungroupedGroupChannels = useMemo(
     () =>
       channels.filter((c) => {
-        if (c.type !== "group") return false;
+        if (c.type !== "group" || c.team_id) return false;
         if (!sidebarSearch.trim()) return true;
         return (c.name || "")
           .toLowerCase()
@@ -165,6 +367,28 @@ function OrganizationChatContent() {
       }),
     [channels, sidebarSearch]
   );
+
+  const channelsByTeamId = useMemo(() => {
+    const map = new Map<string, ChatChannel[]>();
+    const q = sidebarSearch.trim().toLowerCase();
+    for (const c of channels) {
+      if (c.type !== "group" || !c.team_id) continue;
+      if (q && !(c.name || "").toLowerCase().includes(q)) continue;
+      if (!map.has(c.team_id)) map.set(c.team_id, []);
+      map.get(c.team_id)!.push(c);
+    }
+    return map;
+  }, [channels, sidebarSearch]);
+
+  const filteredTeams = useMemo(() => {
+    const q = sidebarSearch.trim().toLowerCase();
+    if (!q) return teams;
+    return teams.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        (channelsByTeamId.get(t.id)?.length || 0) > 0
+    );
+  }, [teams, sidebarSearch, channelsByTeamId]);
 
   const directChannelByPeerId = useMemo(() => {
     const map = new Map<string, ChatChannel>();
@@ -199,6 +423,24 @@ function OrganizationChatContent() {
     return peerId ? teammateById.get(peerId) || null : null;
   }, [activeChannel, teammateById]);
 
+  const mentionCandidates = useMemo(() => {
+    if (!mentionMenu.open || !activeChannel) return [];
+    const allowedIds = activeChannel.member_ids
+      ? new Set(activeChannel.member_ids)
+      : null;
+    const q = mentionMenu.query.trim().toLowerCase();
+    return enrichedTeammates
+      .filter((t) => {
+        if (t.status !== "active") return false;
+        if (currentMember && t.id === currentMember.id) return false;
+        if (allowedIds && !allowedIds.has(t.id)) return false;
+        if (!q) return true;
+        const name = (t.display_name || t.email.split("@")[0]).toLowerCase();
+        return name.includes(q) || t.email.toLowerCase().includes(q);
+      })
+      .slice(0, 8);
+  }, [mentionMenu.open, mentionMenu.query, activeChannel, enrichedTeammates, currentMember]);
+
   const scrollToBottom = useCallback((smooth = true) => {
     messagesEndRef.current?.scrollIntoView({
       behavior: smooth ? "smooth" : "auto",
@@ -216,7 +458,9 @@ function OrganizationChatContent() {
         });
         setChannels((prev) =>
           prev.map((ch) =>
-            ch.id === channelId ? { ...ch, unread_count: 0 } : ch
+            ch.id === channelId
+              ? { ...ch, unread_count: 0, unread_mention_count: 0 }
+              : ch
           )
         );
         window.dispatchEvent(new Event("lume:chat-read-updated"));
@@ -226,6 +470,32 @@ function OrganizationChatContent() {
     },
     []
   );
+
+  // Load teams
+  const loadTeams = useCallback(async () => {
+    try {
+      const res = await fetch("/api/organization/chat/teams", {
+        cache: "no-store",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (json?.tableMissing) {
+          setTableMissing(true);
+          setErrorMsg(
+            json?.error ||
+              "Database tables for Teams are not initialized yet. Run supabase/schema.sql."
+          );
+        }
+        return;
+      }
+      setTeams((json.teams as OrganizationTeam[]) || []);
+      if (typeof json.isOrgAdmin === "boolean") {
+        setIsOrgAdmin(json.isOrgAdmin);
+      }
+    } catch {
+      // non-blocking if teams endpoint fails
+    }
+  }, []);
 
   // Load channels & teammates
   const loadChannels = useCallback(async (preserveSelection = true) => {
@@ -246,7 +516,12 @@ function OrganizationChatContent() {
       const fetchedChannels = (json.channels as ChatChannel[]) || [];
       setChannels(fetchedChannels);
       setTeammates((json.teammates as ChatTeammate[]) || []);
-      if (json.currentMember) setCurrentMember(json.currentMember);
+      if (json.currentMember) {
+        setCurrentMember(json.currentMember);
+        if (json.currentMember.role === "org_admin") {
+          setIsOrgAdmin(true);
+        }
+      }
       if (json.organizationId) setOrganizationId(json.organizationId);
 
       setActiveChannelId((prev) => {
@@ -313,6 +588,18 @@ function OrganizationChatContent() {
     setLoadingMessages(true);
     setReplyTo(null);
     setEditingMessage(null);
+    setPendingFile(null);
+    setIsDraggingFile(false);
+    dragCounterRef.current = 0;
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    setSelectedMentionIds([]);
+    setMentionMenu({
+      open: false,
+      query: "",
+      startIndex: 0,
+      endIndex: 0,
+      activeIndex: 0,
+    });
     setOpenPickerForMsgId(null);
     setTypingUsers({});
     setMobileShowThread(true);
@@ -331,15 +618,34 @@ function OrganizationChatContent() {
     }
   }, [loadingChannels, requestedChannelId, channels, selectChannel]);
 
+  // Handle ?teamId= query parameter (expand team & open its first channel)
+  useEffect(() => {
+    if (loadingChannels || requestedChannelId || !requestedTeamId) return;
+    if (handledTeamParamRef.current === requestedTeamId) return;
+    handledTeamParamRef.current = requestedTeamId;
+    const teamChannel = channels.find(
+      (ch) => ch.type === "group" && ch.team_id === requestedTeamId
+    );
+    void Promise.resolve().then(() => {
+      setCollapsedTeamIds((prev) => ({ ...prev, [requestedTeamId]: false }));
+      if (teamChannel) {
+        selectChannel(teamChannel.id);
+      }
+    });
+  }, [loadingChannels, requestedChannelId, requestedTeamId, channels, selectChannel]);
+
   useEffect(() => {
     let active = true;
     void Promise.resolve().then(() => {
-      if (active) void loadChannels(false);
+      if (active) {
+        void loadChannels(false);
+        void loadTeams();
+      }
     });
     return () => {
       active = false;
     };
-  }, [loadChannels]);
+  }, [loadChannels, loadTeams]);
 
   useEffect(() => {
     if (!activeChannelId) return;
@@ -351,6 +657,18 @@ function OrganizationChatContent() {
       active = false;
     };
   }, [activeChannelId, loadMessages]);
+
+  // Close preview modal on Escape
+  useEffect(() => {
+    if (!previewAttachment) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPreviewAttachment(null);
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [previewAttachment]);
 
   // Auto-grow textarea
   useEffect(() => {
@@ -429,6 +747,12 @@ function OrganizationChatContent() {
               : undefined;
             const enriched: ChatMessage = {
               ...newMsg,
+              attachment_url: newMsg.deleted_at
+                ? null
+                : newMsg.attachment_url ||
+                  (newMsg.attachment_path
+                    ? `/api/organization/chat/attachments/${newMsg.id}`
+                    : null),
               reply_to: parent
                 ? {
                     id: parent.id,
@@ -436,7 +760,11 @@ function OrganizationChatContent() {
                     sender_name: parent.sender_name,
                     content: parent.deleted_at
                       ? "This message was deleted"
-                      : parent.content,
+                      : parent.content ||
+                        (parent.attachment_name ? `📎 ${parent.attachment_name}` : ""),
+                    attachment_name: parent.deleted_at
+                      ? null
+                      : parent.attachment_name || null,
                     deleted_at: parent.deleted_at,
                   }
                 : null,
@@ -473,12 +801,31 @@ function OrganizationChatContent() {
                 ? {
                     ...m,
                     content: updated.deleted_at ? "" : updated.content,
+                    attachment_url: updated.deleted_at
+                      ? null
+                      : updated.attachment_url ?? m.attachment_url,
+                    attachment_path: updated.deleted_at
+                      ? null
+                      : updated.attachment_path ?? m.attachment_path,
+                    attachment_name: updated.deleted_at
+                      ? null
+                      : updated.attachment_name ?? m.attachment_name,
+                    attachment_size: updated.deleted_at
+                      ? null
+                      : updated.attachment_size ?? m.attachment_size,
+                    attachment_type: updated.deleted_at
+                      ? null
+                      : updated.attachment_type ?? m.attachment_type,
+                    mentions: updated.deleted_at ? [] : updated.mentions,
                     edited_at: updated.edited_at,
                     deleted_at: updated.deleted_at,
                   }
                 : m
             )
           );
+          if (updated.deleted_at) {
+            void loadChannels(true);
+          }
         }
       )
       .on(
@@ -520,6 +867,7 @@ function OrganizationChatContent() {
   }, [
     activeChannelId,
     currentMember?.id,
+    loadChannels,
     loadMessages,
     markChannelRead,
     scrollToBottom,
@@ -549,14 +897,24 @@ function OrganizationChatContent() {
               const isOtherSender =
                 incoming.sender_id && incoming.sender_id !== currentMember?.id;
               const isInactive = incoming.channel_id !== activeChannelId;
+              const isMentionedMe =
+                Boolean(currentMember) &&
+                Array.isArray(incoming.mentions) &&
+                incoming.mentions.includes(currentMember!.id);
               return {
                 ...ch,
-                last_message_preview: incoming.content,
+                last_message_preview:
+                  incoming.content ||
+                  (incoming.attachment_name ? `📎 ${incoming.attachment_name}` : ""),
                 last_message_at: incoming.created_at,
                 unread_count:
                   isOtherSender && isInactive
                     ? (ch.unread_count || 0) + 1
                     : ch.unread_count || 0,
+                unread_mention_count:
+                  isOtherSender && isInactive && isMentionedMe
+                    ? (ch.unread_mention_count || 0) + 1
+                    : ch.unread_mention_count || 0,
               };
             })
           );
@@ -565,7 +923,22 @@ function OrganizationChatContent() {
       .on(
         "postgres_changes",
         {
-          event: "INSERT",
+          event: "UPDATE",
+          schema: "public",
+          table: "chat_messages",
+          filter: `organization_id=eq.${organizationId}`,
+        },
+        (payload) => {
+          const updated = payload.new as ChatMessage;
+          if (updated?.deleted_at) {
+            void loadChannels(true);
+          }
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
           schema: "public",
           table: "chat_channels",
           filter: `organization_id=eq.${organizationId}`,
@@ -574,12 +947,47 @@ function OrganizationChatContent() {
           void loadChannels(true);
         }
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "chat_channel_members",
+        },
+        () => {
+          void loadChannels(true);
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "organization_teams",
+          filter: `organization_id=eq.${organizationId}`,
+        },
+        () => {
+          void loadTeams();
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "organization_team_members",
+          filter: `organization_id=eq.${organizationId}`,
+        },
+        () => {
+          void loadTeams();
+        }
+      )
       .subscribe();
 
     return () => {
       void supabase.removeChannel(orgChannel);
     };
-  }, [organizationId, activeChannelId, currentMember?.id, loadChannels]);
+  }, [organizationId, activeChannelId, currentMember, loadChannels, loadTeams]);
 
   // Emit throttled typing broadcast
   const emitTyping = useCallback(
@@ -606,41 +1014,63 @@ function OrganizationChatContent() {
   );
 
   // Open or create 1-on-1 DM
-  const handleSelectTeammate = async (teammate: ChatTeammate) => {
-    setErrorMsg(null);
-    const existing = directChannelByPeerId.get(teammate.id);
-    if (existing) {
-      selectChannel(existing.id);
-      return;
-    }
-
-    try {
-      const res = await fetch("/api/organization/chat/channels", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          type: "direct",
-          targetMemberId: teammate.id,
-        }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.channel) {
-        setErrorMsg(json?.error || "Failed to open direct conversation.");
+  const handleSelectTeammate = useCallback(
+    async (teammate: ChatTeammate) => {
+      setErrorMsg(null);
+      const existing = directChannelByPeerId.get(teammate.id);
+      if (existing) {
+        selectChannel(existing.id);
         return;
       }
 
-      const created = json.channel as ChatChannel;
-      setChannels((prev) => [
-        created,
-        ...prev.filter((c) => c.id !== created.id),
-      ]);
-      selectChannel(created.id);
-    } catch (err: unknown) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Network error opening direct chat."
-      );
+      try {
+        const res = await fetch("/api/organization/chat/channels", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: "direct",
+            targetMemberId: teammate.id,
+          }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.channel) {
+          setErrorMsg(json?.error || "Failed to open direct conversation.");
+          return;
+        }
+
+        const created = json.channel as ChatChannel;
+        setChannels((prev) => [
+          created,
+          ...prev.filter((c) => c.id !== created.id),
+        ]);
+        selectChannel(created.id);
+      } catch (err: unknown) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Network error opening direct chat."
+        );
+      }
+    },
+    [directChannelByPeerId, selectChannel]
+  );
+
+  // Handle ?memberId= deep link from Global Search
+  useEffect(() => {
+    if (loadingChannels || !requestedMemberId) return;
+    if (handledMemberParamRef.current === requestedMemberId) return;
+    const match = enrichedTeammates.find((t) => t.id === requestedMemberId);
+    if (match && (!currentMember || match.id !== currentMember.id)) {
+      handledMemberParamRef.current = requestedMemberId;
+      void Promise.resolve().then(() => {
+        void handleSelectTeammate(match);
+      });
     }
-  };
+  }, [
+    loadingChannels,
+    requestedMemberId,
+    enrichedTeammates,
+    currentMember,
+    handleSelectTeammate,
+  ]);
 
   // Create Group Channel
   const handleCreateGroup = async (e: React.FormEvent) => {
@@ -659,21 +1089,27 @@ function OrganizationChatContent() {
           type: "group",
           name: cleanName,
           description: groupDesc.trim(),
+          teamId: newGroupTeamId || null,
           memberIds: selectedMemberIds,
         }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.channel) {
+        if (json?.tableMissing) setTableMissing(true);
         setErrorMsg(json?.error || "Failed to create group channel.");
         return;
       }
 
       const created = json.channel as ChatChannel;
       setChannels((prev) => [created, ...prev]);
+      if (created.team_id) {
+        setCollapsedTeamIds((prev) => ({ ...prev, [created.team_id!]: false }));
+      }
       selectChannel(created.id);
       setNewGroupOpen(false);
       setGroupName("");
       setGroupDesc("");
+      setNewGroupTeamId("");
       setSelectedMemberIds([]);
     } catch (err: unknown) {
       setErrorMsg(
@@ -684,10 +1120,114 @@ function OrganizationChatContent() {
     }
   };
 
+  // File attachment selection & validation
+  const handleSelectAttachmentFile = useCallback((file: File | null | undefined) => {
+    if (!file) return;
+    if (file.size <= 0) {
+      setErrorMsg("Cannot attach an empty file.");
+      return;
+    }
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      setErrorMsg("File exceeds the 25MB attachment limit.");
+      return;
+    }
+    setErrorMsg(null);
+    setEditingMessage(null);
+    setPendingFile(file);
+  }, []);
+
+  const handleOpenPreview = useCallback(async (msg: ChatMessage) => {
+    setPreviewAttachment(msg);
+    setTextPreviewContent(null);
+    setTextPreviewError(null);
+
+    const kind = getAttachmentKind(msg.attachment_type, msg.attachment_name);
+    if (kind === "text") {
+      const url = getMessageAttachmentUrl(msg, false);
+      if (!url) return;
+      setLoadingTextPreview(true);
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) {
+          throw new Error(`Failed to load file preview (HTTP ${res.status}).`);
+        }
+        const rawText = await res.text();
+        setTextPreviewContent(
+          rawText.length > 200000
+            ? `${rawText.slice(0, 200000)}\n\n... (preview truncated, click Download for full file)`
+            : rawText
+        );
+      } catch (err: unknown) {
+        setTextPreviewError(
+          err instanceof Error ? err.message : "Unable to preview text file."
+        );
+      } finally {
+        setLoadingTextPreview(false);
+      }
+    } else {
+      setLoadingTextPreview(false);
+    }
+  }, []);
+  // Update composer text & detect @mention trigger (skipping emails like name@company.com)
+  const handleComposerChange = (value: string, cursorPos: number | null) => {
+    setComposerText(value);
+    emitTyping(value.trim().length > 0);
+
+    const pos = cursorPos ?? value.length;
+    const textBeforeCursor = value.slice(0, pos);
+    const mentionMatch = /(?:^|[\s(])@([^\s@]{0,40})$/.exec(textBeforeCursor);
+
+    if (mentionMatch) {
+      const query = mentionMatch[1] || "";
+      const atIndex = pos - query.length - 1;
+      setMentionMenu({
+        open: true,
+        query,
+        startIndex: atIndex,
+        endIndex: pos,
+        activeIndex: 0,
+      });
+    } else if (mentionMenu.open) {
+      setMentionMenu((prev) => ({ ...prev, open: false }));
+    }
+  };
+
+  const insertMention = (teammate: ChatTeammate) => {
+    const label =
+      teammate.display_name?.trim() || teammate.email.split("@")[0] || "Member";
+    const before = composerText.slice(0, mentionMenu.startIndex);
+    const after = composerText.slice(mentionMenu.endIndex);
+    const inserted = `@${label} `;
+    const nextText = `${before}${inserted}${after}`;
+
+    setComposerText(nextText);
+    setSelectedMentionIds((prev) =>
+      prev.includes(teammate.id) ? prev : [...prev, teammate.id]
+    );
+    setMentionMenu({
+      open: false,
+      query: "",
+      startIndex: 0,
+      endIndex: 0,
+      activeIndex: 0,
+    });
+
+    const nextCaret = before.length + inserted.length;
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  };
+
   // Send or Edit Message
   const handleSendOrEdit = async () => {
     const content = composerText.trim();
-    if (!content || !activeChannelId || sending) return;
+    if (!activeChannelId || sending || uploadingFile) return;
+    if (editingMessage && !content) return;
+    if (!editingMessage && !content && !pendingFile) return;
 
     setSending(true);
     setErrorMsg(null);
@@ -700,11 +1240,15 @@ function OrganizationChatContent() {
           {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ content }),
+            body: JSON.stringify({
+              content,
+              mentions: selectedMentionIds,
+            }),
           }
         );
         const json = await res.json().catch(() => ({}));
         if (!res.ok || !json.message) {
+          if (json?.tableMissing) setTableMissing(true);
           setErrorMsg(json?.error || "Failed to edit message.");
           return;
         }
@@ -712,13 +1256,46 @@ function OrganizationChatContent() {
         setMessages((prev) =>
           prev.map((m) =>
             m.id === updated.id
-              ? { ...m, content: updated.content, edited_at: updated.edited_at }
+              ? {
+                  ...m,
+                  content: updated.content,
+                  mentions: updated.mentions,
+                  edited_at: updated.edited_at,
+                }
               : m
           )
         );
         setEditingMessage(null);
         setComposerText("");
+        setSelectedMentionIds([]);
         return;
+      }
+
+      let uploadedAttachment: {
+        attachment_path: string;
+        attachment_name: string;
+        attachment_size: number;
+        attachment_type: string;
+      } | null = null;
+
+      if (pendingFile) {
+        setUploadingFile(true);
+        const formData = new FormData();
+        formData.append("file", pendingFile);
+        formData.append("channelId", activeChannelId);
+
+        const uploadRes = await fetch("/api/organization/chat/attachments", {
+          method: "POST",
+          body: formData,
+        });
+        const uploadJson = await uploadRes.json().catch(() => ({}));
+        setUploadingFile(false);
+
+        if (!uploadRes.ok || !uploadJson.attachment) {
+          setErrorMsg(uploadJson?.error || "Failed to upload file attachment.");
+          return;
+        }
+        uploadedAttachment = uploadJson.attachment;
       }
 
       const res = await fetch(
@@ -729,11 +1306,14 @@ function OrganizationChatContent() {
           body: JSON.stringify({
             content,
             replyToId: replyTo?.id || null,
+            attachment: uploadedAttachment,
+            mentions: selectedMentionIds,
           }),
         }
       );
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.message) {
+        if (json?.tableMissing) setTableMissing(true);
         setErrorMsg(json?.error || "Failed to send message.");
         return;
       }
@@ -747,14 +1327,20 @@ function OrganizationChatContent() {
           ch.id === activeChannelId
             ? {
                 ...ch,
-                last_message_preview: sent.content,
+                last_message_preview:
+                  sent.content ||
+                  (sent.attachment_name ? `📎 ${sent.attachment_name}` : ""),
                 last_message_at: sent.created_at,
                 unread_count: 0,
+                unread_mention_count: 0,
               }
             : ch
         )
       );
       setComposerText("");
+      setPendingFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      setSelectedMentionIds([]);
       setReplyTo(null);
       setTimeout(() => scrollToBottom(true), 30);
     } catch (err: unknown) {
@@ -762,6 +1348,7 @@ function OrganizationChatContent() {
         err instanceof Error ? err.message : "Network error sending message."
       );
     } finally {
+      setUploadingFile(false);
       setSending(false);
     }
   };
@@ -782,11 +1369,18 @@ function OrganizationChatContent() {
             ? {
                 ...m,
                 content: "",
+                attachment_url: null,
+                attachment_path: null,
+                attachment_name: null,
+                attachment_size: null,
+                attachment_type: null,
+                mentions: [],
                 deleted_at: json.message?.deleted_at || new Date().toISOString(),
               }
             : m
         )
       );
+      void loadChannels(true);
       if (editingMessage?.id === msgId) {
         setEditingMessage(null);
         setComposerText("");
@@ -824,7 +1418,7 @@ function OrganizationChatContent() {
     }
   };
 
-  const jumpToMessage = (messageId: string) => {
+  const jumpToMessage = useCallback((messageId: string) => {
     const node = messageNodeRefs.current[messageId];
     if (!node) return;
     node.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -832,7 +1426,17 @@ function OrganizationChatContent() {
     setTimeout(() => {
       setHighlightedMsgId((prev) => (prev === messageId ? null : prev));
     }, 1800);
-  };
+  }, []);
+
+  // Handle ?messageId= deep link once messages are loaded
+  useEffect(() => {
+    if (loadingMessages || !requestedMessageId) return;
+    if (handledMessageParamRef.current === requestedMessageId) return;
+    if (messages.some((m) => m.id === requestedMessageId)) {
+      handledMessageParamRef.current = requestedMessageId;
+      setTimeout(() => jumpToMessage(requestedMessageId), 60);
+    }
+  }, [loadingMessages, requestedMessageId, messages, jumpToMessage]);
 
   // Compute read receipts mapped to the latest message read by other members
   const seenByMessageId = useMemo(() => {
@@ -915,6 +1519,144 @@ function OrganizationChatContent() {
             </div>
           ) : (
             <>
+              {/* TEAMS (grouped channels) */}
+              <div>
+                <div className="px-2 pb-1.5 flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#CBD5E1]">
+                    Teams
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTeamModalState({ open: true, mode: "create", team: null })
+                    }
+                    className="p-0.5 rounded text-[#64748B] hover:text-[#243354] dark:text-[#CBD5E1] dark:hover:text-[#D9B68F] cursor-pointer"
+                    title="Create Team"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  {filteredTeams.length === 0 ? (
+                    <div className="px-2 py-1.5 text-[11px] text-[#94A3B8]">
+                      No teams yet. Create a team to group channels.
+                    </div>
+                  ) : (
+                    filteredTeams.map((team) => {
+                      const isCollapsed = Boolean(collapsedTeamIds[team.id]);
+                      const teamChannels = channelsByTeamId.get(team.id) || [];
+                      return (
+                        <div key={team.id} className="space-y-0.5">
+                          <div className="group flex items-center justify-between gap-1 px-2 py-1.5 rounded-xl hover:bg-[#F5EBE0]/40 dark:hover:bg-[#243354]/40">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCollapsedTeamIds((prev) => ({
+                                  ...prev,
+                                  [team.id]: !prev[team.id],
+                                }))
+                              }
+                              className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
+                            >
+                              {isCollapsed ? (
+                                <ChevronRight className="w-3.5 h-3.5 text-[#64748B] dark:text-[#CBD5E1] flex-shrink-0" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5 text-[#64748B] dark:text-[#CBD5E1] flex-shrink-0" />
+                              )}
+                              <FolderKanban className="w-3.5 h-3.5 text-[#243354] dark:text-[#D9B68F] flex-shrink-0" />
+                              <span className="text-xs font-bold text-[var(--text-primary)] truncate">
+                                {team.name}
+                              </span>
+                              <span className="text-[10px] font-semibold text-[#64748B] dark:text-[#94A3B8]">
+                                ({team.member_count ?? team.member_ids?.length ?? 0})
+                              </span>
+                            </button>
+
+                            <div className="flex items-center gap-0.5 opacity-80 group-hover:opacity-100">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setNewGroupTeamId(team.id);
+                                  setNewGroupOpen(true);
+                                }}
+                                className="p-1 rounded-md text-[#64748B] hover:text-[#243354] dark:text-[#CBD5E1] dark:hover:text-[#D9B68F] cursor-pointer"
+                                title={`Add channel to ${team.name}`}
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTeamModalState({
+                                    open: true,
+                                    mode: "edit",
+                                    team,
+                                  })
+                                }
+                                className="p-1 rounded-md text-[#64748B] hover:text-[#243354] dark:text-[#CBD5E1] dark:hover:text-[#D9B68F] cursor-pointer"
+                                title={`Manage ${team.name}`}
+                              >
+                                <Settings className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {!isCollapsed && (
+                            <div className="pl-4 space-y-0.5">
+                              {teamChannels.length === 0 ? (
+                                <div className="px-3 py-1 text-[11px] text-[#94A3B8]">
+                                  No channels in this team
+                                </div>
+                              ) : (
+                                teamChannels.map((ch) => {
+                                  const isActive = ch.id === activeChannelId;
+                                  const unread = ch.unread_count || 0;
+                                  const mentionCount = ch.unread_mention_count || 0;
+                                  return (
+                                    <button
+                                      key={ch.id}
+                                      type="button"
+                                      onClick={() => selectChannel(ch.id)}
+                                      className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl text-left text-xs transition-colors cursor-pointer ${
+                                        isActive
+                                          ? "bg-[#F5EBE0] text-[#243354] font-bold dark:bg-[#243354] dark:text-[#D9B68F]"
+                                          : "text-[#475569] hover:bg-[#F5EBE0]/50 hover:text-[#243354] dark:text-[#CBD5E1] dark:hover:bg-[#243354]/60 dark:hover:text-[#F8FAFC] font-medium"
+                                      }`}
+                                    >
+                                      <span className="flex items-center gap-2 min-w-0">
+                                        <Hash className="w-3.5 h-3.5 flex-shrink-0 opacity-80" />
+                                        <span className="truncate">{ch.name}</span>
+                                      </span>
+
+                                      <span className="flex items-center gap-1 flex-shrink-0">
+                                        {mentionCount > 0 && (
+                                          <span
+                                            title={`${mentionCount} unread mention${mentionCount === 1 ? "" : "s"}`}
+                                            className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-[#D9B68F] text-[#243354]"
+                                          >
+                                            @{mentionCount > 1 ? mentionCount : ""}
+                                          </span>
+                                        )}
+                                        {unread > 0 && (
+                                          <span className="px-1.5 py-0.5 min-w-[20px] text-center rounded-full text-[10px] font-bold bg-[#243354] text-[#D9B68F] dark:bg-[#D9B68F] dark:text-[#0F172A]">
+                                            {unread > 99 ? "99+" : unread}
+                                          </span>
+                                        )}
+                                      </span>
+                                    </button>
+                                  );
+                                })
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
               {/* Group Channels */}
               <div>
                 <div className="px-2 pb-1.5 flex items-center justify-between">
@@ -923,7 +1665,10 @@ function OrganizationChatContent() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setNewGroupOpen(true)}
+                    onClick={() => {
+                      setNewGroupTeamId("");
+                      setNewGroupOpen(true);
+                    }}
                     className="p-0.5 rounded text-[#64748B] hover:text-[#243354] dark:text-[#CBD5E1] dark:hover:text-[#D9B68F] cursor-pointer"
                     title="Create Group Channel"
                   >
@@ -932,14 +1677,15 @@ function OrganizationChatContent() {
                 </div>
 
                 <div className="space-y-1">
-                  {groupChannels.length === 0 ? (
+                  {ungroupedGroupChannels.length === 0 ? (
                     <div className="px-2 py-2 text-xs text-[#94A3B8]">
                       No matching group channels.
                     </div>
                   ) : (
-                    groupChannels.map((ch) => {
+                    ungroupedGroupChannels.map((ch) => {
                       const isActive = ch.id === activeChannelId;
                       const unread = ch.unread_count || 0;
+                      const mentionCount = ch.unread_mention_count || 0;
                       return (
                         <button
                           key={ch.id}
@@ -956,11 +1702,21 @@ function OrganizationChatContent() {
                             <span className="truncate">{ch.name}</span>
                           </span>
 
-                          {unread > 0 && (
-                            <span className="px-1.5 py-0.5 min-w-[20px] text-center rounded-full text-[10px] font-bold bg-[#243354] text-[#D9B68F] dark:bg-[#D9B68F] dark:text-[#0F172A]">
-                              {unread > 99 ? "99+" : unread}
-                            </span>
-                          )}
+                          <span className="flex items-center gap-1 flex-shrink-0">
+                            {mentionCount > 0 && (
+                              <span
+                                title={`${mentionCount} unread mention${mentionCount === 1 ? "" : "s"}`}
+                                className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-[#D9B68F] text-[#243354]"
+                              >
+                                @{mentionCount > 1 ? mentionCount : ""}
+                              </span>
+                            )}
+                            {unread > 0 && (
+                              <span className="px-1.5 py-0.5 min-w-[20px] text-center rounded-full text-[10px] font-bold bg-[#243354] text-[#D9B68F] dark:bg-[#D9B68F] dark:text-[#0F172A]">
+                                {unread > 99 ? "99+" : unread}
+                              </span>
+                            )}
+                          </span>
                         </button>
                       );
                     })
@@ -1041,10 +1797,59 @@ function OrganizationChatContent() {
 
       {/* RIGHT PANE: Active Conversation */}
       <section
-        className={`${
+        onDragEnter={(e) => {
+          if (!activeChannel || editingMessage) return;
+          if (!e.dataTransfer?.types?.includes("Files")) return;
+          e.preventDefault();
+          dragCounterRef.current += 1;
+          setIsDraggingFile(true);
+        }}
+        onDragOver={(e) => {
+          if (!activeChannel || editingMessage) return;
+          if (!e.dataTransfer?.types?.includes("Files")) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }}
+        onDragLeave={(e) => {
+          if (!activeChannel || editingMessage) return;
+          if (!e.dataTransfer?.types?.includes("Files")) return;
+          e.preventDefault();
+          dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+          if (dragCounterRef.current === 0) {
+            setIsDraggingFile(false);
+          }
+        }}
+        onDrop={(e) => {
+          if (!activeChannel || editingMessage) return;
+          if (!e.dataTransfer?.files?.length) return;
+          e.preventDefault();
+          dragCounterRef.current = 0;
+          setIsDraggingFile(false);
+          handleSelectAttachmentFile(e.dataTransfer.files[0]);
+        }}
+        className={`relative ${
           mobileShowThread ? "flex" : "hidden md:flex"
         } flex-1 min-w-0 min-h-0 flex-col bg-[var(--bg-canvas)]`}
       >
+        {/* Drag & Drop File Overlay */}
+        {isDraggingFile && activeChannel && (
+          <div className="absolute inset-3 z-40 rounded-2xl border-2 border-dashed border-[#243354] dark:border-[#D9B68F] bg-[#F5EBE0]/90 dark:bg-[#0F172A]/90 backdrop-blur-xs flex flex-col items-center justify-center gap-3 pointer-events-none">
+            <div className="w-14 h-14 rounded-2xl bg-[#243354] text-[#D9B68F] dark:bg-[#D9B68F] dark:text-[#0F172A] flex items-center justify-center shadow-lg">
+              <UploadCloud className="w-7 h-7" />
+            </div>
+            <div className="text-center px-4">
+              <p className="text-sm font-extrabold text-[var(--text-primary)]">
+                Drop file to attach to{" "}
+                {activeChannel.type === "group"
+                  ? `#${activeChannel.name}`
+                  : activePeer?.display_name || "this chat"}
+              </p>
+              <p className="text-xs text-[#475569] dark:text-[#CBD5E1] mt-1">
+                Up to 25MB — images, PDFs, documents, and text files supported
+              </p>
+            </div>
+          </div>
+        )}
         {/* Error / Setup Banner */}
         {(errorMsg || tableMissing) && (
           <div className="m-3 mb-0 p-3.5 rounded-xl border bg-amber-50 border-amber-200 text-amber-950 dark:bg-amber-950/40 dark:border-amber-800/70 dark:text-amber-200 flex items-start gap-2.5 text-xs">
@@ -1069,80 +1874,94 @@ function OrganizationChatContent() {
         {/* Channel Header */}
         <div className="px-4 sm:px-6 py-3.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-4 flex-shrink-0">
           {activeChannel ? (
-            <div className="flex items-center gap-3 min-w-0">
-              <button
-                type="button"
-                onClick={() => setMobileShowThread(false)}
-                className="md:hidden p-1.5 rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
-                aria-label="Back to channels"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
+            <>
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setMobileShowThread(false)}
+                  className="md:hidden p-1.5 rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
+                  aria-label="Back to channels"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
 
-              {activeChannel.type === "group" ? (
-                <>
-                  <div className="w-9 h-9 rounded-xl bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center flex-shrink-0">
-                    <Hash className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-sm font-extrabold text-[var(--text-primary)] truncate">
-                        #{activeChannel.name}
-                      </h2>
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[#64748B] dark:text-[#CBD5E1]">
-                        <Users className="w-3 h-3" />
-                        {activeChannel.member_count ||
-                          activeChannel.member_ids?.length ||
-                          1}
-                      </span>
+                {activeChannel.type === "group" ? (
+                  <>
+                    <div className="w-9 h-9 rounded-xl bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center flex-shrink-0">
+                      <Hash className="w-4 h-4" />
                     </div>
-                    {activeChannel.description && (
-                      <p className="text-xs text-[#64748B] dark:text-[#CBD5E1] truncate">
-                        {activeChannel.description}
-                      </p>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="relative flex-shrink-0">
-                    <div className="w-9 h-9 rounded-xl bg-[#243354] text-[#D9B68F] dark:bg-[#D9B68F] dark:text-[#0F172A] font-bold text-xs flex items-center justify-center">
-                      {getInitials(
-                        activePeer?.display_name || activePeer?.email
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-sm font-extrabold text-[var(--text-primary)] truncate">
+                          #{activeChannel.name}
+                        </h2>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[#64748B] dark:text-[#CBD5E1]">
+                          <Users className="w-3 h-3" />
+                          {activeChannel.member_count ||
+                            activeChannel.member_ids?.length ||
+                            1}
+                        </span>
+                      </div>
+                      {activeChannel.description && (
+                        <p className="text-xs text-[#64748B] dark:text-[#CBD5E1] truncate">
+                          {activeChannel.description}
+                        </p>
                       )}
                     </div>
-                    {activePeer && (
-                      <span
-                        className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-[var(--bg-surface)] ${onlineDotClass(
-                          activePeer.online_status
-                        )}`}
-                      />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <h2 className="text-sm font-extrabold text-[var(--text-primary)] truncate">
-                      {activePeer?.display_name ||
-                        activePeer?.email.split("@")[0] ||
-                        "Direct Message"}
-                    </h2>
-                    <p className="text-xs text-[#64748B] dark:text-[#CBD5E1] truncate">
-                      {activePeer?.job_title ||
-                        activePeer?.role?.replace("_", " ") ||
-                        "Team Member"}{" "}
-                      &bull;{" "}
-                      {activePeer
-                        ? activePeer.online_status === "offline" &&
-                          activePeer.last_seen_at
-                          ? `Last seen ${formatMessageTime(
-                              activePeer.last_seen_at
-                            )}`
-                          : onlineLabel(activePeer.online_status)
-                        : "Offline"}
-                    </p>
-                  </div>
-                </>
+                  </>
+                ) : (
+                  <>
+                    <div className="relative flex-shrink-0">
+                      <div className="w-9 h-9 rounded-xl bg-[#243354] text-[#D9B68F] dark:bg-[#D9B68F] dark:text-[#0F172A] font-bold text-xs flex items-center justify-center">
+                        {getInitials(
+                          activePeer?.display_name || activePeer?.email
+                        )}
+                      </div>
+                      {activePeer && (
+                        <span
+                          className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-[var(--bg-surface)] ${onlineDotClass(
+                            activePeer.online_status
+                          )}`}
+                        />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-extrabold text-[var(--text-primary)] truncate">
+                        {activePeer?.display_name ||
+                          activePeer?.email.split("@")[0] ||
+                          "Direct Message"}
+                      </h2>
+                      <p className="text-xs text-[#64748B] dark:text-[#CBD5E1] truncate">
+                        {activePeer?.job_title ||
+                          activePeer?.role?.replace("_", " ") ||
+                          "Team Member"}{" "}
+                        &bull;{" "}
+                        {activePeer
+                          ? activePeer.online_status === "offline" &&
+                            activePeer.last_seen_at
+                            ? `Last seen ${formatMessageTime(
+                                activePeer.last_seen_at
+                              )}`
+                            : onlineLabel(activePeer.online_status)
+                          : "Offline"}
+                      </p>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {activeChannel.type === "group" && (
+                <button
+                  type="button"
+                  onClick={() => setManageChannelOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[#D9B68F] transition-colors cursor-pointer flex-shrink-0"
+                  title="Manage channel members & settings"
+                >
+                  <Users className="w-3.5 h-3.5 text-[#243354] dark:text-[#D9B68F]" />
+                  <span className="hidden sm:inline">Manage</span>
+                </button>
               )}
-            </div>
+            </>
           ) : (
             <div className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
               Select a channel or teammate to start messaging
@@ -1276,14 +2095,117 @@ function OrganizationChatContent() {
                           This message was deleted
                         </p>
                       ) : (
+                        <>
+                          {msg.content && (
+                            <div className="text-xs sm:text-[13px] text-[var(--text-primary)] whitespace-pre-wrap break-words leading-relaxed">
+                              {msg.content}
+                              {msg.edited_at && (
+                                <span className="ml-1.5 text-[10px] text-[#94A3B8]">
+                                  (edited)
+                                </span>
+                              )}
+                            </div>
                         <div className="text-xs sm:text-[13px] text-[var(--text-primary)] whitespace-pre-wrap break-words leading-relaxed">
-                          {msg.content}
+                          {renderMessageWithMentions(
+                            msg.content,
+                            enrichedTeammates,
+                            currentMember?.id
+                          )}
                           {msg.edited_at && (
                             <span className="ml-1.5 text-[10px] text-[#94A3B8]">
                               (edited)
                             </span>
                           )}
-                        </div>
+
+                          {/* File Attachment Card & Inline Image Thumbnail */}
+                          {(msg.attachment_name || msg.attachment_url || msg.attachment_path) && (
+                            (() => {
+                              const attName = msg.attachment_name || "Attachment";
+                              const attKind = getAttachmentKind(
+                                msg.attachment_type,
+                                attName
+                              );
+                              const previewUrl = getMessageAttachmentUrl(msg, false);
+                              const downloadUrl = getMessageAttachmentUrl(msg, true);
+                              const canPreview =
+                                Boolean(previewUrl) &&
+                                (attKind === "image" ||
+                                  attKind === "pdf" ||
+                                  attKind === "text");
+                              const sizeLabel = formatFileSize(msg.attachment_size);
+
+                              return (
+                                <div className={`${msg.content ? "mt-2" : "mt-0.5"} space-y-2 max-w-sm`}>
+                                  {attKind === "image" && previewUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleOpenPreview(msg)}
+                                      className="block rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:opacity-95 transition-opacity cursor-pointer"
+                                      title={`Preview ${attName}`}
+                                    >
+                                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                                      <img
+                                        src={previewUrl}
+                                        alt={attName}
+                                        className="max-h-52 max-w-full object-contain"
+                                      />
+                                    </button>
+                                  )}
+
+                                  <div className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xs">
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      <div className="w-9 h-9 rounded-lg bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center flex-shrink-0">
+                                        {attKind === "image" ? (
+                                          <ImageIcon className="w-4 h-4" />
+                                        ) : attKind === "pdf" || attKind === "text" ? (
+                                          <FileText className="w-4 h-4" />
+                                        ) : (
+                                          <FileIcon className="w-4 h-4" />
+                                        )}
+                                      </div>
+
+                                      <div className="min-w-0">
+                                        <p className="text-xs font-bold text-[var(--text-primary)] truncate">
+                                          {attName}
+                                        </p>
+                                        <p className="text-[10px] text-[#64748B] dark:text-[#94A3B8] truncate">
+                                          {sizeLabel || "File attachment"}
+                                          {msg.edited_at && !msg.content ? " • (edited)" : ""}
+                                        </p>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-1 flex-shrink-0">
+                                      {canPreview && (
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleOpenPreview(msg)}
+                                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--bg-canvas)] hover:bg-[#F5EBE0] text-[var(--text-primary)] dark:hover:bg-[#243354] border border-[var(--border-subtle)] transition-colors cursor-pointer"
+                                          title={`Preview ${attName}`}
+                                        >
+                                          <Eye className="w-3.5 h-3.5" />
+                                          <span className="hidden sm:inline">Preview</span>
+                                        </button>
+                                      )}
+
+                                      {downloadUrl && (
+                                        <a
+                                          href={downloadUrl}
+                                          download={attName}
+                                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-[#243354] hover:bg-[#1B2742] text-[#D9B68F] dark:bg-[#D9B68F] dark:hover:bg-[#c59b6d] dark:text-[#0F172A] transition-colors"
+                                          title={`Download ${attName}`}
+                                        >
+                                          <Download className="w-3.5 h-3.5" />
+                                          <span className="hidden sm:inline">Download</span>
+                                        </a>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })()
+                          )}
+                        </>
                       )}
 
                       {/* Emoji Reaction Pills */}
@@ -1470,48 +2392,233 @@ function OrganizationChatContent() {
               </div>
             )}
 
-            <div className="flex items-end gap-2 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus-within:border-[#D9B68F] rounded-2xl p-2">
-              <textarea
-                ref={textareaRef}
-                rows={1}
-                value={composerText}
-                onChange={(e) => {
-                  setComposerText(e.target.value);
-                  emitTyping(e.target.value.trim().length > 0);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleSendOrEdit();
+            <div className="bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus-within:border-[#D9B68F] rounded-2xl p-2 space-y-2">
+              {/* Pending Attachment Chip */}
+              {pendingFile && !editingMessage && (
+                <div className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center flex-shrink-0">
+                      {getAttachmentKind(pendingFile.type, pendingFile.name) === "image" ? (
+                        <ImageIcon className="w-4 h-4" />
+                      ) : getAttachmentKind(pendingFile.type, pendingFile.name) === "pdf" ||
+                        getAttachmentKind(pendingFile.type, pendingFile.name) === "text" ? (
+                        <FileText className="w-4 h-4" />
+                      ) : (
+                        <FileIcon className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[var(--text-primary)] truncate">
+                        {pendingFile.name}
+                      </p>
+                      <p className="text-[10px] text-[#64748B] dark:text-[#94A3B8]">
+                        {formatFileSize(pendingFile.size)}
+                        {uploadingFile ? " • Uploading..." : " • Ready to send"}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={sending || uploadingFile}
+                    onClick={() => {
+                      setPendingFile(null);
+                      if (fileInputRef.current) fileInputRef.current.value = "";
+                    }}
+                    className="p-1 rounded-lg text-[#64748B] hover:text-red-600 hover:bg-red-50 dark:text-[#CBD5E1] dark:hover:text-red-400 dark:hover:bg-red-950/40 cursor-pointer disabled:opacity-40"
+                    aria-label="Remove attachment"
+                    title="Remove attachment"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              <div className="flex items-end gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  className="hidden"
+                  onChange={(e) => {
+                    const selected = e.target.files?.[0];
+                    handleSelectAttachmentFile(selected);
+                  }}
+                />
+
+                <button
+                  type="button"
+                  disabled={Boolean(editingMessage) || sending || uploadingFile}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="p-2 rounded-xl text-[#475569] hover:text-[#243354] hover:bg-[#F5EBE0]/70 dark:text-[#CBD5E1] dark:hover:text-[#D9B68F] dark:hover:bg-[#243354] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
+                  aria-label="Attach file"
+                  title={
+                    editingMessage
+                      ? "Finish editing before attaching a file"
+                      : "Attach file (up to 25MB) or drag & drop"
                   }
-                }}
-                placeholder={
-                  activeChannel.type === "group"
-                    ? `Message #${activeChannel.name}... (Enter to send, Shift+Enter for newline)`
-                    : `Message ${
-                        activePeer?.display_name || "teammate"
-                      }... (Enter to send)`
-                }
-                className="flex-1 bg-transparent px-2 py-1.5 text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[#94A3B8] focus:outline-none resize-none max-h-36"
-              />
-              <button
-                type="button"
-                disabled={!composerText.trim() || sending}
-                onClick={() => void handleSendOrEdit()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#243354] hover:bg-[#1B2742] text-[#D9B68F] dark:bg-[#D9B68F] dark:hover:bg-[#c59b6d] dark:text-[#0F172A] font-bold text-xs disabled:opacity-40 transition-colors cursor-pointer flex-shrink-0"
-                title={editingMessage ? "Save edit" : "Send message"}
-              >
-                {sending ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : editingMessage ? (
-                  <Check className="w-3.5 h-3.5" />
-                ) : (
-                  <Send className="w-3.5 h-3.5" />
-                )}
-                <span className="hidden sm:inline">
-                  {editingMessage ? "Save" : "Send"}
-                </span>
-              </button>
+                >
+                  <Paperclip className="w-4 h-4" />
+                </button>
+
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  value={composerText}
+                  onChange={(e) => {
+                    setComposerText(e.target.value);
+                    emitTyping(e.target.value.trim().length > 0);
+                  }}
+                  onKeyDown={(e) => {
+            <div className="relative">
+              {/* @Mention Autocomplete Dropdown */}
+              {mentionMenu.open && mentionCandidates.length > 0 && (
+                <div
+                  role="listbox"
+                  aria-label="Mention teammate"
+                  className="absolute left-0 right-0 bottom-full mb-2 z-40 max-w-sm rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl overflow-hidden"
+                >
+                  <div className="px-3 py-1.5 bg-[var(--bg-canvas)] border-b border-[var(--border-subtle)] flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#CBD5E1]">
+                    <AtSign className="w-3 h-3 text-[#D9B68F]" />
+                    <span>Mention Teammate</span>
+                  </div>
+                  <div className="max-h-52 overflow-y-auto p-1.5 space-y-0.5">
+                    {mentionCandidates.map((candidate, idx) => {
+                      const label =
+                        candidate.display_name ||
+                        candidate.email.split("@")[0];
+                      const active = idx === mentionMenu.activeIndex;
+                      return (
+                        <button
+                          key={candidate.id}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            insertMention(candidate);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer ${
+                            active
+                              ? "bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F]"
+                              : "text-[var(--text-primary)] hover:bg-[var(--bg-canvas)]"
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span className="w-6 h-6 rounded-lg bg-[#243354] text-[#D9B68F] dark:bg-[#D9B68F] dark:text-[#0F172A] text-[10px] font-bold flex items-center justify-center flex-shrink-0">
+                              {getInitials(label)}
+                            </span>
+                            <span className="font-bold truncate">{label}</span>
+                          </span>
+                          <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8] truncate">
+                            {candidate.email}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-end gap-2 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus-within:border-[#D9B68F] rounded-2xl p-2">
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  value={composerText}
+                  onChange={(e) =>
+                    handleComposerChange(
+                      e.target.value,
+                      e.target.selectionStart
+                    )
+                  }
+                  onKeyDown={(e) => {
+                    if (mentionMenu.open && mentionCandidates.length > 0) {
+                      if (e.key === "ArrowDown") {
+                        e.preventDefault();
+                        setMentionMenu((prev) => ({
+                          ...prev,
+                          activeIndex:
+                            (prev.activeIndex + 1) % mentionCandidates.length,
+                        }));
+                        return;
+                      }
+                      if (e.key === "ArrowUp") {
+                        e.preventDefault();
+                        setMentionMenu((prev) => ({
+                          ...prev,
+                          activeIndex:
+                            (prev.activeIndex - 1 + mentionCandidates.length) %
+                            mentionCandidates.length,
+                        }));
+                        return;
+                      }
+                      if (e.key === "Enter" || e.key === "Tab") {
+                        e.preventDefault();
+                        const chosen =
+                          mentionCandidates[mentionMenu.activeIndex] ||
+                          mentionCandidates[0];
+                        if (chosen) insertMention(chosen);
+                        return;
+                      }
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        setMentionMenu((prev) => ({ ...prev, open: false }));
+                        return;
+                      }
+                    }
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleSendOrEdit();
+                    }
+                  }}
+                  placeholder={
+                    activeChannel.type === "group"
+                      ? `Message #${activeChannel.name}... (or drop a file)`
+                      : `Message ${
+                          activePeer?.display_name || "teammate"
+                        }... (or drop a file)`
+                  }
+                  className="flex-1 bg-transparent px-1 py-1.5 text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[#94A3B8] focus:outline-none resize-none max-h-36"
+                />
+
+                <button
+                  type="button"
+                  disabled={
+                    editingMessage
+                      ? !composerText.trim() || sending
+                      : (!composerText.trim() && !pendingFile) || sending || uploadingFile
+                  }
+                      ? `Message #${activeChannel.name}... (Type @ to mention, Enter to send)`
+                      : `Message ${
+                          activePeer?.display_name || "teammate"
+                        }... (Type @ to mention, Enter to send)`
+                  }
+                  className="flex-1 bg-transparent px-2 py-1.5 text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[#94A3B8] focus:outline-none resize-none max-h-36"
+                />
+                <button
+                  type="button"
+                  disabled={!composerText.trim() || sending}
+                  onClick={() => void handleSendOrEdit()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#243354] hover:bg-[#1B2742] text-[#D9B68F] dark:bg-[#D9B68F] dark:hover:bg-[#c59b6d] dark:text-[#0F172A] font-bold text-xs disabled:opacity-40 transition-colors cursor-pointer flex-shrink-0"
+                  title={editingMessage ? "Save edit" : "Send message"}
+                >
+                  {sending || uploadingFile ? (
+                  {sending ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : editingMessage ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {uploadingFile
+                      ? "Uploading..."
+                      : editingMessage
+                      ? "Save"
+                      : "Send"}
+                    {editingMessage ? "Save" : "Send"}
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -1576,21 +2683,43 @@ function OrganizationChatContent() {
                 />
               </div>
 
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-bold text-[var(--text-primary)]">
+                  Team (Optional)
+                </label>
+                <select
+                  value={newGroupTeamId}
+                  onChange={(e) => setNewGroupTeamId(e.target.value)}
+                  className="px-3 py-2 rounded-xl text-xs bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[#D9B68F]"
+                >
+                  <option value="">No Team (Group Channels)</option>
+                  {teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div className="flex flex-col gap-2">
                 <label className="text-xs font-bold text-[var(--text-primary)]">
-                  Add Teammates
+                  Add Active Teammates
                 </label>
                 <div className="max-h-48 overflow-y-auto space-y-1.5 p-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
                   {enrichedTeammates.filter(
-                    (t) => !currentMember || t.id !== currentMember.id
+                    (t) =>
+                      t.status === "active" &&
+                      (!currentMember || t.id !== currentMember.id)
                   ).length === 0 ? (
                     <p className="text-xs text-[#94A3B8] p-2">
-                      No other teammates in organization yet.
+                      No other active teammates in organization yet.
                     </p>
                   ) : (
                     enrichedTeammates
                       .filter(
-                        (t) => !currentMember || t.id !== currentMember.id
+                        (t) =>
+                          t.status === "active" &&
+                          (!currentMember || t.id !== currentMember.id)
                       )
                       .map((t) => {
                         const checked = selectedMemberIds.includes(t.id);
@@ -1649,6 +2778,200 @@ function OrganizationChatContent() {
           </div>
         </div>
       )}
+
+      {/* Attachment Preview Modal (Images, PDFs, Text Files) */}
+      {previewAttachment && (
+        <div
+          onClick={() => setPreviewAttachment(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview ${previewAttachment.attachment_name || "file"}`}
+        >
+          {(() => {
+            const attName = previewAttachment.attachment_name || "Attachment";
+            const attKind = getAttachmentKind(
+              previewAttachment.attachment_type,
+              attName
+            );
+            const previewUrl = getMessageAttachmentUrl(previewAttachment, false);
+            const downloadUrl = getMessageAttachmentUrl(previewAttachment, true);
+
+            return (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-4xl bg-[var(--bg-surface)] text-[var(--text-primary)] rounded-2xl shadow-2xl border border-[var(--border-subtle)] overflow-hidden flex flex-col max-h-[90vh]"
+              >
+                {/* Modal Header */}
+                <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 bg-[var(--bg-surface)]">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center flex-shrink-0">
+                      {attKind === "image" ? (
+                        <ImageIcon className="w-4 h-4" />
+                      ) : attKind === "pdf" || attKind === "text" ? (
+                        <FileText className="w-4 h-4" />
+                      ) : (
+                        <FileIcon className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-extrabold text-[var(--text-primary)] truncate">
+                        {attName}
+                      </h3>
+                      <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                        {formatFileSize(previewAttachment.attachment_size) || "File attachment"}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    {downloadUrl && (
+                      <a
+                        href={downloadUrl}
+                        download={attName}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#243354] hover:bg-[#1B2742] text-[#D9B68F] dark:bg-[#D9B68F] dark:hover:bg-[#c59b6d] dark:text-[#0F172A] transition-colors"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download</span>
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setPreviewAttachment(null)}
+                      className="p-2 rounded-xl text-[#64748B] hover:text-[var(--text-primary)] hover:bg-[var(--bg-canvas)] border border-transparent hover:border-[var(--border-subtle)] cursor-pointer"
+                      aria-label="Close preview"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Modal Content */}
+                <div className="p-4 sm:p-6 overflow-auto flex-1 bg-[var(--bg-canvas)] flex items-center justify-center min-h-[280px]">
+                  {attKind === "image" && previewUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={previewUrl}
+                      alt={attName}
+                      className="max-w-full max-h-[70vh] object-contain rounded-xl border border-[var(--border-subtle)] shadow-sm"
+                    />
+                  ) : attKind === "pdf" && previewUrl ? (
+                    <iframe
+                      src={previewUrl}
+                      title={attName}
+                      className="w-full h-[70vh] rounded-xl border border-[var(--border-subtle)] bg-white"
+                    />
+                  ) : attKind === "text" ? (
+                    loadingTextPreview ? (
+                      <div className="flex flex-col items-center gap-2 text-xs text-[#64748B] dark:text-[#CBD5E1]">
+                        <Loader2 className="w-6 h-6 animate-spin text-[#243354] dark:text-[#D9B68F]" />
+                        <span>Loading text preview...</span>
+                      </div>
+                    ) : textPreviewError ? (
+                      <div className="text-center space-y-2 text-xs text-red-600 dark:text-red-400">
+                        <p>{textPreviewError}</p>
+                      </div>
+                    ) : (
+                      <pre className="w-full max-h-[70vh] overflow-auto p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--text-primary)] whitespace-pre-wrap break-words leading-relaxed">
+                        {textPreviewContent ?? ""}
+                      </pre>
+                    )
+                  ) : (
+                    <div className="text-center space-y-3 py-8">
+                      <div className="w-12 h-12 rounded-2xl bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center mx-auto">
+                        <FileIcon className="w-6 h-6" />
+                      </div>
+                      <p className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
+                        Inline preview is not available for this file type.
+                      </p>
+                      {downloadUrl && (
+                        <a
+                          href={downloadUrl}
+                          download={attName}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-[#243354] text-[#D9B68F] dark:bg-[#D9B68F] dark:text-[#0F172A]"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Download File</span>
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+      {/* Create / Edit Team Modal */}
+      <TeamModal
+        open={teamModalState.open}
+        mode={teamModalState.mode}
+        team={teamModalState.team}
+        teammates={enrichedTeammates}
+        currentMemberId={currentMember?.id || null}
+        isOrgAdmin={isOrgAdmin}
+        onClose={() =>
+          setTeamModalState({ open: false, mode: "create", team: null })
+        }
+        onSaved={(savedTeam, action) => {
+          setTeams((prev) =>
+            action === "created"
+              ? [...prev, savedTeam].sort((a, b) => a.name.localeCompare(b.name))
+              : prev.map((t) => (t.id === savedTeam.id ? savedTeam : t))
+          );
+          setCollapsedTeamIds((prev) => ({ ...prev, [savedTeam.id]: false }));
+        }}
+        onDeleted={(deletedTeamId) => {
+          setTeams((prev) => prev.filter((t) => t.id !== deletedTeamId));
+          setChannels((prev) =>
+            prev.map((ch) =>
+              ch.team_id === deletedTeamId ? { ...ch, team_id: null } : ch
+            )
+          );
+        }}
+        onTableMissing={(msg) => {
+          setTableMissing(true);
+          setErrorMsg(msg);
+        }}
+      />
+
+      {/* Manage Group Channel & Members Modal */}
+      <ManageChannelModal
+        open={manageChannelOpen}
+        channel={activeChannel?.type === "group" ? activeChannel : null}
+        teams={teams}
+        teammates={enrichedTeammates}
+        currentMemberId={currentMember?.id || null}
+        isOrgAdmin={isOrgAdmin}
+        onClose={() => setManageChannelOpen(false)}
+        onUpdated={() => {
+          void loadChannels(true);
+        }}
+        onDeleted={(deletedChannelId) => {
+          setChannels((prev) => {
+            const next = prev.filter((c) => c.id !== deletedChannelId);
+            if (activeChannelId === deletedChannelId) {
+              const general = next.find(
+                (c) => c.type === "group" && c.name?.toLowerCase() === "general"
+              );
+              setActiveChannelId(general?.id || next[0]?.id || null);
+            }
+            return next;
+          });
+        }}
+        onLeft={(leftChannelId) => {
+          setChannels((prev) => {
+            const next = prev.filter((c) => c.id !== leftChannelId);
+            if (activeChannelId === leftChannelId) {
+              const general = next.find(
+                (c) => c.type === "group" && c.name?.toLowerCase() === "general"
+              );
+              setActiveChannelId(general?.id || next[0]?.id || null);
+            }
+            return next;
+          });
+        }}
+      />
     </div>
   );
 }
