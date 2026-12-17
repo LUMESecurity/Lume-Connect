@@ -21,11 +21,17 @@ import {
   CheckCheck,
   ChevronDown,
   ChevronLeft,
+  Download,
+  Eye,
+  File as FileIcon,
+  FileText,
   ChevronRight,
   FolderKanban,
   Hash,
+  Image as ImageIcon,
   Loader2,
   MessageSquare,
+  Paperclip,
   Pencil,
   Plus,
   Reply,
@@ -34,11 +40,80 @@ import {
   Settings,
   SmilePlus,
   Trash2,
+  UploadCloud,
   Users,
   X,
 } from "lucide-react";
 
 const QUICK_EMOJIS = ["👍", "❤️", "😂", "🎉", "🚀", "👀"] as const;
+const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25MB
+
+const TEXT_EXTENSIONS = new Set([
+  "txt",
+  "md",
+  "csv",
+  "json",
+  "log",
+  "ts",
+  "tsx",
+  "js",
+  "jsx",
+  "py",
+  "sql",
+  "yml",
+  "yaml",
+  "xml",
+  "html",
+  "css",
+  "env",
+  "sh",
+]);
+
+function formatFileSize(bytes?: number | null): string {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) {
+    return "";
+  }
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+function getAttachmentKind(
+  mime?: string | null,
+  filename?: string | null
+): "image" | "pdf" | "text" | "other" {
+  const m = (mime || "").toLowerCase();
+  const ext = (filename || "").split(".").pop()?.toLowerCase() || "";
+
+  if (
+    m.startsWith("image/") ||
+    ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"].includes(ext)
+  ) {
+    return "image";
+  }
+  if (m === "application/pdf" || ext === "pdf") {
+    return "pdf";
+  }
+  if (
+    m.startsWith("text/") ||
+    m === "application/json" ||
+    m === "application/xml" ||
+    TEXT_EXTENSIONS.has(ext)
+  ) {
+    return "text";
+  }
+  return "other";
+}
+
+function getMessageAttachmentUrl(msg: ChatMessage, download = false): string {
+  const base =
+    msg.attachment_url ||
+    (msg.attachment_path ? `/api/organization/chat/attachments/${msg.id}` : "");
+  if (!base) return "";
+  if (!download) return base;
+  return base.includes("?") ? `${base}&download=1` : `${base}?download=1`;
+}
 
 function getInitials(name?: string | null): string {
   const clean = (name || "").trim();
@@ -201,6 +276,7 @@ function OrganizationChatContent() {
   const [sidebarSearch, setSidebarSearch] = useState("");
   const [mobileShowThread, setMobileShowThread] = useState(false);
 
+  // Composer / Reply / Edit / Reactions / Attachments
   // Composer / Reply / Edit / Reactions / @Mentions
   const [composerText, setComposerText] = useState("");
   const [selectedMentionIds, setSelectedMentionIds] = useState<string[]>([]);
@@ -212,10 +288,20 @@ function OrganizationChatContent() {
     activeIndex: number;
   }>({ open: false, query: "", startIndex: 0, endIndex: 0, activeIndex: 0 });
   const [sending, setSending] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [previewAttachment, setPreviewAttachment] = useState<ChatMessage | null>(null);
+  const [textPreviewContent, setTextPreviewContent] = useState<string | null>(null);
+  const [loadingTextPreview, setLoadingTextPreview] = useState(false);
+  const [textPreviewError, setTextPreviewError] = useState<string | null>(null);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
   const [openPickerForMsgId, setOpenPickerForMsgId] = useState<string | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dragCounterRef = useRef<number>(0);
 
   // Typing indicators
   const [typingUsers, setTypingUsers] = useState<
@@ -502,6 +588,10 @@ function OrganizationChatContent() {
     setLoadingMessages(true);
     setReplyTo(null);
     setEditingMessage(null);
+    setPendingFile(null);
+    setIsDraggingFile(false);
+    dragCounterRef.current = 0;
+    if (fileInputRef.current) fileInputRef.current.value = "";
     setSelectedMentionIds([]);
     setMentionMenu({
       open: false,
@@ -567,6 +657,18 @@ function OrganizationChatContent() {
       active = false;
     };
   }, [activeChannelId, loadMessages]);
+
+  // Close preview modal on Escape
+  useEffect(() => {
+    if (!previewAttachment) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPreviewAttachment(null);
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [previewAttachment]);
 
   // Auto-grow textarea
   useEffect(() => {
@@ -645,6 +747,12 @@ function OrganizationChatContent() {
               : undefined;
             const enriched: ChatMessage = {
               ...newMsg,
+              attachment_url: newMsg.deleted_at
+                ? null
+                : newMsg.attachment_url ||
+                  (newMsg.attachment_path
+                    ? `/api/organization/chat/attachments/${newMsg.id}`
+                    : null),
               reply_to: parent
                 ? {
                     id: parent.id,
@@ -652,7 +760,11 @@ function OrganizationChatContent() {
                     sender_name: parent.sender_name,
                     content: parent.deleted_at
                       ? "This message was deleted"
-                      : parent.content,
+                      : parent.content ||
+                        (parent.attachment_name ? `📎 ${parent.attachment_name}` : ""),
+                    attachment_name: parent.deleted_at
+                      ? null
+                      : parent.attachment_name || null,
                     deleted_at: parent.deleted_at,
                   }
                 : null,
@@ -689,6 +801,21 @@ function OrganizationChatContent() {
                 ? {
                     ...m,
                     content: updated.deleted_at ? "" : updated.content,
+                    attachment_url: updated.deleted_at
+                      ? null
+                      : updated.attachment_url ?? m.attachment_url,
+                    attachment_path: updated.deleted_at
+                      ? null
+                      : updated.attachment_path ?? m.attachment_path,
+                    attachment_name: updated.deleted_at
+                      ? null
+                      : updated.attachment_name ?? m.attachment_name,
+                    attachment_size: updated.deleted_at
+                      ? null
+                      : updated.attachment_size ?? m.attachment_size,
+                    attachment_type: updated.deleted_at
+                      ? null
+                      : updated.attachment_type ?? m.attachment_type,
                     mentions: updated.deleted_at ? [] : updated.mentions,
                     edited_at: updated.edited_at,
                     deleted_at: updated.deleted_at,
@@ -776,7 +903,9 @@ function OrganizationChatContent() {
                 incoming.mentions.includes(currentMember!.id);
               return {
                 ...ch,
-                last_message_preview: incoming.content,
+                last_message_preview:
+                  incoming.content ||
+                  (incoming.attachment_name ? `📎 ${incoming.attachment_name}` : ""),
                 last_message_at: incoming.created_at,
                 unread_count:
                   isOtherSender && isInactive
@@ -991,6 +1120,54 @@ function OrganizationChatContent() {
     }
   };
 
+  // File attachment selection & validation
+  const handleSelectAttachmentFile = useCallback((file: File | null | undefined) => {
+    if (!file) return;
+    if (file.size <= 0) {
+      setErrorMsg("Cannot attach an empty file.");
+      return;
+    }
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      setErrorMsg("File exceeds the 25MB attachment limit.");
+      return;
+    }
+    setErrorMsg(null);
+    setEditingMessage(null);
+    setPendingFile(file);
+  }, []);
+
+  const handleOpenPreview = useCallback(async (msg: ChatMessage) => {
+    setPreviewAttachment(msg);
+    setTextPreviewContent(null);
+    setTextPreviewError(null);
+
+    const kind = getAttachmentKind(msg.attachment_type, msg.attachment_name);
+    if (kind === "text") {
+      const url = getMessageAttachmentUrl(msg, false);
+      if (!url) return;
+      setLoadingTextPreview(true);
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) {
+          throw new Error(`Failed to load file preview (HTTP ${res.status}).`);
+        }
+        const rawText = await res.text();
+        setTextPreviewContent(
+          rawText.length > 200000
+            ? `${rawText.slice(0, 200000)}\n\n... (preview truncated, click Download for full file)`
+            : rawText
+        );
+      } catch (err: unknown) {
+        setTextPreviewError(
+          err instanceof Error ? err.message : "Unable to preview text file."
+        );
+      } finally {
+        setLoadingTextPreview(false);
+      }
+    } else {
+      setLoadingTextPreview(false);
+    }
+  }, []);
   // Update composer text & detect @mention trigger (skipping emails like name@company.com)
   const handleComposerChange = (value: string, cursorPos: number | null) => {
     setComposerText(value);
@@ -1048,7 +1225,9 @@ function OrganizationChatContent() {
   // Send or Edit Message
   const handleSendOrEdit = async () => {
     const content = composerText.trim();
-    if (!content || !activeChannelId || sending) return;
+    if (!activeChannelId || sending || uploadingFile) return;
+    if (editingMessage && !content) return;
+    if (!editingMessage && !content && !pendingFile) return;
 
     setSending(true);
     setErrorMsg(null);
@@ -1092,6 +1271,33 @@ function OrganizationChatContent() {
         return;
       }
 
+      let uploadedAttachment: {
+        attachment_path: string;
+        attachment_name: string;
+        attachment_size: number;
+        attachment_type: string;
+      } | null = null;
+
+      if (pendingFile) {
+        setUploadingFile(true);
+        const formData = new FormData();
+        formData.append("file", pendingFile);
+        formData.append("channelId", activeChannelId);
+
+        const uploadRes = await fetch("/api/organization/chat/attachments", {
+          method: "POST",
+          body: formData,
+        });
+        const uploadJson = await uploadRes.json().catch(() => ({}));
+        setUploadingFile(false);
+
+        if (!uploadRes.ok || !uploadJson.attachment) {
+          setErrorMsg(uploadJson?.error || "Failed to upload file attachment.");
+          return;
+        }
+        uploadedAttachment = uploadJson.attachment;
+      }
+
       const res = await fetch(
         `/api/organization/chat/channels/${activeChannelId}/messages`,
         {
@@ -1100,6 +1306,7 @@ function OrganizationChatContent() {
           body: JSON.stringify({
             content,
             replyToId: replyTo?.id || null,
+            attachment: uploadedAttachment,
             mentions: selectedMentionIds,
           }),
         }
@@ -1120,7 +1327,9 @@ function OrganizationChatContent() {
           ch.id === activeChannelId
             ? {
                 ...ch,
-                last_message_preview: sent.content,
+                last_message_preview:
+                  sent.content ||
+                  (sent.attachment_name ? `📎 ${sent.attachment_name}` : ""),
                 last_message_at: sent.created_at,
                 unread_count: 0,
                 unread_mention_count: 0,
@@ -1129,6 +1338,8 @@ function OrganizationChatContent() {
         )
       );
       setComposerText("");
+      setPendingFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       setSelectedMentionIds([]);
       setReplyTo(null);
       setTimeout(() => scrollToBottom(true), 30);
@@ -1137,6 +1348,7 @@ function OrganizationChatContent() {
         err instanceof Error ? err.message : "Network error sending message."
       );
     } finally {
+      setUploadingFile(false);
       setSending(false);
     }
   };
@@ -1157,6 +1369,11 @@ function OrganizationChatContent() {
             ? {
                 ...m,
                 content: "",
+                attachment_url: null,
+                attachment_path: null,
+                attachment_name: null,
+                attachment_size: null,
+                attachment_type: null,
                 mentions: [],
                 deleted_at: json.message?.deleted_at || new Date().toISOString(),
               }
@@ -1580,10 +1797,59 @@ function OrganizationChatContent() {
 
       {/* RIGHT PANE: Active Conversation */}
       <section
-        className={`${
+        onDragEnter={(e) => {
+          if (!activeChannel || editingMessage) return;
+          if (!e.dataTransfer?.types?.includes("Files")) return;
+          e.preventDefault();
+          dragCounterRef.current += 1;
+          setIsDraggingFile(true);
+        }}
+        onDragOver={(e) => {
+          if (!activeChannel || editingMessage) return;
+          if (!e.dataTransfer?.types?.includes("Files")) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }}
+        onDragLeave={(e) => {
+          if (!activeChannel || editingMessage) return;
+          if (!e.dataTransfer?.types?.includes("Files")) return;
+          e.preventDefault();
+          dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+          if (dragCounterRef.current === 0) {
+            setIsDraggingFile(false);
+          }
+        }}
+        onDrop={(e) => {
+          if (!activeChannel || editingMessage) return;
+          if (!e.dataTransfer?.files?.length) return;
+          e.preventDefault();
+          dragCounterRef.current = 0;
+          setIsDraggingFile(false);
+          handleSelectAttachmentFile(e.dataTransfer.files[0]);
+        }}
+        className={`relative ${
           mobileShowThread ? "flex" : "hidden md:flex"
         } flex-1 min-w-0 min-h-0 flex-col bg-[var(--bg-canvas)]`}
       >
+        {/* Drag & Drop File Overlay */}
+        {isDraggingFile && activeChannel && (
+          <div className="absolute inset-3 z-40 rounded-2xl border-2 border-dashed border-[#243354] dark:border-[#D9B68F] bg-[#F5EBE0]/90 dark:bg-[#0F172A]/90 backdrop-blur-xs flex flex-col items-center justify-center gap-3 pointer-events-none">
+            <div className="w-14 h-14 rounded-2xl bg-[#243354] text-[#D9B68F] dark:bg-[#D9B68F] dark:text-[#0F172A] flex items-center justify-center shadow-lg">
+              <UploadCloud className="w-7 h-7" />
+            </div>
+            <div className="text-center px-4">
+              <p className="text-sm font-extrabold text-[var(--text-primary)]">
+                Drop file to attach to{" "}
+                {activeChannel.type === "group"
+                  ? `#${activeChannel.name}`
+                  : activePeer?.display_name || "this chat"}
+              </p>
+              <p className="text-xs text-[#475569] dark:text-[#CBD5E1] mt-1">
+                Up to 25MB — images, PDFs, documents, and text files supported
+              </p>
+            </div>
+          </div>
+        )}
         {/* Error / Setup Banner */}
         {(errorMsg || tableMissing) && (
           <div className="m-3 mb-0 p-3.5 rounded-xl border bg-amber-50 border-amber-200 text-amber-950 dark:bg-amber-950/40 dark:border-amber-800/70 dark:text-amber-200 flex items-start gap-2.5 text-xs">
@@ -1829,6 +2095,16 @@ function OrganizationChatContent() {
                           This message was deleted
                         </p>
                       ) : (
+                        <>
+                          {msg.content && (
+                            <div className="text-xs sm:text-[13px] text-[var(--text-primary)] whitespace-pre-wrap break-words leading-relaxed">
+                              {msg.content}
+                              {msg.edited_at && (
+                                <span className="ml-1.5 text-[10px] text-[#94A3B8]">
+                                  (edited)
+                                </span>
+                              )}
+                            </div>
                         <div className="text-xs sm:text-[13px] text-[var(--text-primary)] whitespace-pre-wrap break-words leading-relaxed">
                           {renderMessageWithMentions(
                             msg.content,
@@ -1840,7 +2116,96 @@ function OrganizationChatContent() {
                               (edited)
                             </span>
                           )}
-                        </div>
+
+                          {/* File Attachment Card & Inline Image Thumbnail */}
+                          {(msg.attachment_name || msg.attachment_url || msg.attachment_path) && (
+                            (() => {
+                              const attName = msg.attachment_name || "Attachment";
+                              const attKind = getAttachmentKind(
+                                msg.attachment_type,
+                                attName
+                              );
+                              const previewUrl = getMessageAttachmentUrl(msg, false);
+                              const downloadUrl = getMessageAttachmentUrl(msg, true);
+                              const canPreview =
+                                Boolean(previewUrl) &&
+                                (attKind === "image" ||
+                                  attKind === "pdf" ||
+                                  attKind === "text");
+                              const sizeLabel = formatFileSize(msg.attachment_size);
+
+                              return (
+                                <div className={`${msg.content ? "mt-2" : "mt-0.5"} space-y-2 max-w-sm`}>
+                                  {attKind === "image" && previewUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleOpenPreview(msg)}
+                                      className="block rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:opacity-95 transition-opacity cursor-pointer"
+                                      title={`Preview ${attName}`}
+                                    >
+                                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                                      <img
+                                        src={previewUrl}
+                                        alt={attName}
+                                        className="max-h-52 max-w-full object-contain"
+                                      />
+                                    </button>
+                                  )}
+
+                                  <div className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xs">
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      <div className="w-9 h-9 rounded-lg bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center flex-shrink-0">
+                                        {attKind === "image" ? (
+                                          <ImageIcon className="w-4 h-4" />
+                                        ) : attKind === "pdf" || attKind === "text" ? (
+                                          <FileText className="w-4 h-4" />
+                                        ) : (
+                                          <FileIcon className="w-4 h-4" />
+                                        )}
+                                      </div>
+
+                                      <div className="min-w-0">
+                                        <p className="text-xs font-bold text-[var(--text-primary)] truncate">
+                                          {attName}
+                                        </p>
+                                        <p className="text-[10px] text-[#64748B] dark:text-[#94A3B8] truncate">
+                                          {sizeLabel || "File attachment"}
+                                          {msg.edited_at && !msg.content ? " • (edited)" : ""}
+                                        </p>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-1 flex-shrink-0">
+                                      {canPreview && (
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleOpenPreview(msg)}
+                                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--bg-canvas)] hover:bg-[#F5EBE0] text-[var(--text-primary)] dark:hover:bg-[#243354] border border-[var(--border-subtle)] transition-colors cursor-pointer"
+                                          title={`Preview ${attName}`}
+                                        >
+                                          <Eye className="w-3.5 h-3.5" />
+                                          <span className="hidden sm:inline">Preview</span>
+                                        </button>
+                                      )}
+
+                                      {downloadUrl && (
+                                        <a
+                                          href={downloadUrl}
+                                          download={attName}
+                                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-[#243354] hover:bg-[#1B2742] text-[#D9B68F] dark:bg-[#D9B68F] dark:hover:bg-[#c59b6d] dark:text-[#0F172A] transition-colors"
+                                          title={`Download ${attName}`}
+                                        >
+                                          <Download className="w-3.5 h-3.5" />
+                                          <span className="hidden sm:inline">Download</span>
+                                        </a>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })()
+                          )}
+                        </>
                       )}
 
                       {/* Emoji Reaction Pills */}
@@ -2027,6 +2392,83 @@ function OrganizationChatContent() {
               </div>
             )}
 
+            <div className="bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus-within:border-[#D9B68F] rounded-2xl p-2 space-y-2">
+              {/* Pending Attachment Chip */}
+              {pendingFile && !editingMessage && (
+                <div className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center flex-shrink-0">
+                      {getAttachmentKind(pendingFile.type, pendingFile.name) === "image" ? (
+                        <ImageIcon className="w-4 h-4" />
+                      ) : getAttachmentKind(pendingFile.type, pendingFile.name) === "pdf" ||
+                        getAttachmentKind(pendingFile.type, pendingFile.name) === "text" ? (
+                        <FileText className="w-4 h-4" />
+                      ) : (
+                        <FileIcon className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[var(--text-primary)] truncate">
+                        {pendingFile.name}
+                      </p>
+                      <p className="text-[10px] text-[#64748B] dark:text-[#94A3B8]">
+                        {formatFileSize(pendingFile.size)}
+                        {uploadingFile ? " • Uploading..." : " • Ready to send"}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={sending || uploadingFile}
+                    onClick={() => {
+                      setPendingFile(null);
+                      if (fileInputRef.current) fileInputRef.current.value = "";
+                    }}
+                    className="p-1 rounded-lg text-[#64748B] hover:text-red-600 hover:bg-red-50 dark:text-[#CBD5E1] dark:hover:text-red-400 dark:hover:bg-red-950/40 cursor-pointer disabled:opacity-40"
+                    aria-label="Remove attachment"
+                    title="Remove attachment"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              <div className="flex items-end gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  className="hidden"
+                  onChange={(e) => {
+                    const selected = e.target.files?.[0];
+                    handleSelectAttachmentFile(selected);
+                  }}
+                />
+
+                <button
+                  type="button"
+                  disabled={Boolean(editingMessage) || sending || uploadingFile}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="p-2 rounded-xl text-[#475569] hover:text-[#243354] hover:bg-[#F5EBE0]/70 dark:text-[#CBD5E1] dark:hover:text-[#D9B68F] dark:hover:bg-[#243354] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
+                  aria-label="Attach file"
+                  title={
+                    editingMessage
+                      ? "Finish editing before attaching a file"
+                      : "Attach file (up to 25MB) or drag & drop"
+                  }
+                >
+                  <Paperclip className="w-4 h-4" />
+                </button>
+
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  value={composerText}
+                  onChange={(e) => {
+                    setComposerText(e.target.value);
+                    emitTyping(e.target.value.trim().length > 0);
+                  }}
+                  onKeyDown={(e) => {
             <div className="relative">
               {/* @Mention Autocomplete Dropdown */}
               {mentionMenu.open && mentionCandidates.length > 0 && (
@@ -2130,6 +2572,21 @@ function OrganizationChatContent() {
                   }}
                   placeholder={
                     activeChannel.type === "group"
+                      ? `Message #${activeChannel.name}... (or drop a file)`
+                      : `Message ${
+                          activePeer?.display_name || "teammate"
+                        }... (or drop a file)`
+                  }
+                  className="flex-1 bg-transparent px-1 py-1.5 text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[#94A3B8] focus:outline-none resize-none max-h-36"
+                />
+
+                <button
+                  type="button"
+                  disabled={
+                    editingMessage
+                      ? !composerText.trim() || sending
+                      : (!composerText.trim() && !pendingFile) || sending || uploadingFile
+                  }
                       ? `Message #${activeChannel.name}... (Type @ to mention, Enter to send)`
                       : `Message ${
                           activePeer?.display_name || "teammate"
@@ -2144,6 +2601,7 @@ function OrganizationChatContent() {
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#243354] hover:bg-[#1B2742] text-[#D9B68F] dark:bg-[#D9B68F] dark:hover:bg-[#c59b6d] dark:text-[#0F172A] font-bold text-xs disabled:opacity-40 transition-colors cursor-pointer flex-shrink-0"
                   title={editingMessage ? "Save edit" : "Send message"}
                 >
+                  {sending || uploadingFile ? (
                   {sending ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : editingMessage ? (
@@ -2152,6 +2610,11 @@ function OrganizationChatContent() {
                     <Send className="w-3.5 h-3.5" />
                   )}
                   <span className="hidden sm:inline">
+                    {uploadingFile
+                      ? "Uploading..."
+                      : editingMessage
+                      ? "Save"
+                      : "Send"}
                     {editingMessage ? "Save" : "Send"}
                   </span>
                 </button>
@@ -2313,6 +2776,130 @@ function OrganizationChatContent() {
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* Attachment Preview Modal (Images, PDFs, Text Files) */}
+      {previewAttachment && (
+        <div
+          onClick={() => setPreviewAttachment(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview ${previewAttachment.attachment_name || "file"}`}
+        >
+          {(() => {
+            const attName = previewAttachment.attachment_name || "Attachment";
+            const attKind = getAttachmentKind(
+              previewAttachment.attachment_type,
+              attName
+            );
+            const previewUrl = getMessageAttachmentUrl(previewAttachment, false);
+            const downloadUrl = getMessageAttachmentUrl(previewAttachment, true);
+
+            return (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-4xl bg-[var(--bg-surface)] text-[var(--text-primary)] rounded-2xl shadow-2xl border border-[var(--border-subtle)] overflow-hidden flex flex-col max-h-[90vh]"
+              >
+                {/* Modal Header */}
+                <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 bg-[var(--bg-surface)]">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center flex-shrink-0">
+                      {attKind === "image" ? (
+                        <ImageIcon className="w-4 h-4" />
+                      ) : attKind === "pdf" || attKind === "text" ? (
+                        <FileText className="w-4 h-4" />
+                      ) : (
+                        <FileIcon className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-extrabold text-[var(--text-primary)] truncate">
+                        {attName}
+                      </h3>
+                      <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                        {formatFileSize(previewAttachment.attachment_size) || "File attachment"}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    {downloadUrl && (
+                      <a
+                        href={downloadUrl}
+                        download={attName}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#243354] hover:bg-[#1B2742] text-[#D9B68F] dark:bg-[#D9B68F] dark:hover:bg-[#c59b6d] dark:text-[#0F172A] transition-colors"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download</span>
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setPreviewAttachment(null)}
+                      className="p-2 rounded-xl text-[#64748B] hover:text-[var(--text-primary)] hover:bg-[var(--bg-canvas)] border border-transparent hover:border-[var(--border-subtle)] cursor-pointer"
+                      aria-label="Close preview"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Modal Content */}
+                <div className="p-4 sm:p-6 overflow-auto flex-1 bg-[var(--bg-canvas)] flex items-center justify-center min-h-[280px]">
+                  {attKind === "image" && previewUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={previewUrl}
+                      alt={attName}
+                      className="max-w-full max-h-[70vh] object-contain rounded-xl border border-[var(--border-subtle)] shadow-sm"
+                    />
+                  ) : attKind === "pdf" && previewUrl ? (
+                    <iframe
+                      src={previewUrl}
+                      title={attName}
+                      className="w-full h-[70vh] rounded-xl border border-[var(--border-subtle)] bg-white"
+                    />
+                  ) : attKind === "text" ? (
+                    loadingTextPreview ? (
+                      <div className="flex flex-col items-center gap-2 text-xs text-[#64748B] dark:text-[#CBD5E1]">
+                        <Loader2 className="w-6 h-6 animate-spin text-[#243354] dark:text-[#D9B68F]" />
+                        <span>Loading text preview...</span>
+                      </div>
+                    ) : textPreviewError ? (
+                      <div className="text-center space-y-2 text-xs text-red-600 dark:text-red-400">
+                        <p>{textPreviewError}</p>
+                      </div>
+                    ) : (
+                      <pre className="w-full max-h-[70vh] overflow-auto p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--text-primary)] whitespace-pre-wrap break-words leading-relaxed">
+                        {textPreviewContent ?? ""}
+                      </pre>
+                    )
+                  ) : (
+                    <div className="text-center space-y-3 py-8">
+                      <div className="w-12 h-12 rounded-2xl bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center mx-auto">
+                        <FileIcon className="w-6 h-6" />
+                      </div>
+                      <p className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
+                        Inline preview is not available for this file type.
+                      </p>
+                      {downloadUrl && (
+                        <a
+                          href={downloadUrl}
+                          download={attName}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-[#243354] text-[#D9B68F] dark:bg-[#D9B68F] dark:text-[#0F172A]"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Download File</span>
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
       {/* Create / Edit Team Modal */}

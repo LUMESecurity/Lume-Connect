@@ -630,7 +630,12 @@ CREATE TABLE IF NOT EXISTS public.chat_messages (
     sender_id UUID REFERENCES public.organization_members(id) ON DELETE SET NULL,
     sender_name TEXT,
     sender_avatar TEXT,
-    content TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    attachment_url TEXT,
+    attachment_path TEXT,
+    attachment_name TEXT,
+    attachment_size BIGINT,
+    attachment_type TEXT,
     reply_to_id UUID REFERENCES public.chat_messages(id) ON DELETE SET NULL,
     edited_at TIMESTAMP WITH TIME ZONE,
     deleted_at TIMESTAMP WITH TIME ZONE,
@@ -638,6 +643,16 @@ CREATE TABLE IF NOT EXISTS public.chat_messages (
 );
 
 ALTER TABLE public.chat_messages
+    ALTER COLUMN content SET DEFAULT '';
+
+ALTER TABLE public.chat_messages
+    ADD COLUMN IF NOT EXISTS attachment_url TEXT,
+    ADD COLUMN IF NOT EXISTS attachment_path TEXT,
+    ADD COLUMN IF NOT EXISTS attachment_name TEXT,
+    ADD COLUMN IF NOT EXISTS attachment_size BIGINT,
+    ADD COLUMN IF NOT EXISTS attachment_type TEXT;
+
+ALTER TABLE public.chat_messages REPLICA IDENTITY FULL;
     ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE;
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_channel_created
@@ -862,6 +877,60 @@ USING (
 WITH CHECK (
     member_id = public.current_user_member_id()
 );
+
+-- 7.7 Chat Attachments Storage Bucket (chat-attachments)
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'storage') THEN
+        INSERT INTO storage.buckets (id, name, public, file_size_limit)
+        VALUES ('chat-attachments', 'chat-attachments', false, 26214400)
+        ON CONFLICT (id) DO UPDATE SET
+            public = EXCLUDED.public,
+            file_size_limit = EXCLUDED.file_size_limit;
+    END IF;
+END
+$$;
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = 'storage' AND table_name = 'objects'
+    ) THEN
+        BEGIN
+            DROP POLICY IF EXISTS "Org members can view chat attachments" ON storage.objects;
+            CREATE POLICY "Org members can view chat attachments"
+            ON storage.objects FOR SELECT
+            TO authenticated
+            USING (
+                bucket_id = 'chat-attachments'
+                AND split_part(name, '/', 1) = public.current_user_organization_id()::text
+            );
+
+            DROP POLICY IF EXISTS "Org members can upload chat attachments" ON storage.objects;
+            CREATE POLICY "Org members can upload chat attachments"
+            ON storage.objects FOR INSERT
+            TO authenticated
+            WITH CHECK (
+                bucket_id = 'chat-attachments'
+                AND split_part(name, '/', 1) = public.current_user_organization_id()::text
+            );
+
+            DROP POLICY IF EXISTS "Org members can delete own org chat attachments" ON storage.objects;
+            CREATE POLICY "Org members can delete own org chat attachments"
+            ON storage.objects FOR DELETE
+            TO authenticated
+            USING (
+                bucket_id = 'chat-attachments'
+                AND split_part(name, '/', 1) = public.current_user_organization_id()::text
+            );
+        EXCEPTION
+            WHEN insufficient_privilege THEN
+                RAISE NOTICE 'Skipping storage.objects policies for chat-attachments (not owner).';
+        END;
+    END IF;
+END
+$$;
 
 GRANT SELECT, INSERT, UPDATE ON public.chat_channels TO authenticated;
 GRANT SELECT, INSERT ON public.chat_channel_members TO authenticated;

@@ -6,6 +6,7 @@ import {
   UUID_REGEX,
 } from "@/lib/supabase/org-api";
 import {
+  isMissingAttachmentColumnError,
   filterActiveOrgMemberIds,
   isOrgAdmin,
   mapPresenceToOnlineStatus,
@@ -159,6 +160,7 @@ export async function GET(request: Request) {
     const [
       { data: membershipsData, error: memListErr },
       { data: receiptsData },
+      { data: recentMessagesInitial, error: recentMsgErr },
       messagesQueryRes,
     ] = await Promise.all([
       ctx.db
@@ -172,17 +174,26 @@ export async function GET(request: Request) {
         .in("channel_id", channelIds),
       ctx.db
         .from("chat_messages")
+        .select("id, channel_id, sender_id, content, attachment_name, deleted_at, created_at")
         .select("id, channel_id, sender_id, content, mentions, deleted_at, created_at")
         .in("channel_id", channelIds)
         .order("created_at", { ascending: false })
         .limit(500),
     ]);
 
+    let recentMessagesData: Array<{
     let recentMessagesData = messagesQueryRes.data as Array<{
       id: string;
       channel_id: string;
       sender_id?: string | null;
       content: string;
+      attachment_name?: string | null;
+      deleted_at?: string | null;
+      created_at: string;
+    }> | null = recentMessagesInitial;
+
+    if (recentMsgErr && isMissingAttachmentColumnError(recentMsgErr)) {
+      const { data: fallbackMsgs } = await ctx.db
       mentions?: string[] | null;
       deleted_at?: string | null;
       created_at: string;
@@ -196,6 +207,7 @@ export async function GET(request: Request) {
         .in("channel_id", channelIds)
         .order("created_at", { ascending: false })
         .limit(500);
+      recentMessagesData = fallbackMsgs;
       recentMessagesData = (fallbackMsgs.data || []) as typeof recentMessagesData;
     }
 
@@ -236,7 +248,9 @@ export async function GET(request: Request) {
     for (const msg of recentMessagesData || []) {
       if (!lastMessageByChannel.has(msg.channel_id)) {
         lastMessageByChannel.set(msg.channel_id, {
-          preview: msg.deleted_at ? "This message was deleted" : msg.content,
+          preview: msg.deleted_at
+            ? "This message was deleted"
+            : msg.content || (msg.attachment_name ? `📎 ${msg.attachment_name}` : ""),
           created_at: msg.created_at,
         });
       }

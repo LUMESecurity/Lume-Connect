@@ -255,3 +255,30 @@ export function presenceFromStatus(
 ): "online" | "away" | "offline" {
   return mapPresenceToOnlineStatus(status);
 }
+
+export const CHAT_ATTACHMENTS_BUCKET = "chat-attachments";
+export const MAX_CHAT_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25MB
+
+export function sanitizeChatFilename(filename: string): string {
+  const base = filename.split(/[/\\]/).pop() || "attachment";
+  const cleaned = base
+    .trim()
+    .replace(/[^\w.\-()\s]/g, "_")
+    .replace(/\s+/g, "_");
+  return cleaned.slice(0, 120) || "attachment";
+}
+
+export function buildChatAttachmentUrl(messageId: string): string {
+  return `/api/organization/chat/attachments/${messageId}`;
+}
+
+export function isMissingAttachmentColumnError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  const msg = (error.message || "").toLowerCase();
+  return (
+    (error.code === "42703" || error.code === "PGRST204" || msg.includes("column")) &&
+    msg.includes("attachment_")
+  );
+}
