@@ -6,6 +6,7 @@ import { logoutUser } from "@/lib/supabase/service";
 import { AuthUser, PresenceStatus } from "@/lib/supabase/types";
 import { TravlumeBrand } from "./TravlumeBrand";
 import {
+  CreditCard,
   LayoutDashboard,
   LogOut,
   Settings,
@@ -60,6 +61,12 @@ export function OrganizationHeader({ user, presenceStatus = "available" }: Organ
             label: "Workspace Settings",
             icon: Settings,
             active: pathname === "/organization/settings",
+          },
+          {
+            href: "/organization/settings/billing",
+            label: "Billing & Plan",
+            icon: CreditCard,
+            active: pathname === "/organization/settings/billing",
           },
         ]
       : []),
