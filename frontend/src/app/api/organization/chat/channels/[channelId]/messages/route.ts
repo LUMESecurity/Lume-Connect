@@ -11,6 +11,7 @@ import {
   getMemberDisplayName,
   getMemberInitials,
   RawReactionRow,
+  resolveChannelMentions,
   verifyChannelMembership,
 } from "@/lib/supabase/chat-server";
 import { ChatMessage, ChatReplyPreview } from "@/lib/supabase/types";
@@ -204,6 +205,42 @@ export async function POST(
       };
     }
 
+    // Fetch active channel recipients for mention validation and notifications
+    const [{ data: channelMembersData }, { data: orgMembersData }] =
+      await Promise.all([
+        ctx.db
+          .from("chat_channel_members")
+          .select("member_id")
+          .eq("channel_id", trimmedId),
+        ctx.db
+          .from("organization_members")
+          .select("id, display_name, email, status")
+          .eq("organization_id", ctx.organizationId)
+          .eq("status", "active"),
+      ]);
+
+    const activeOrgMembers = (orgMembersData || []) as Array<{
+      id: string;
+      display_name?: string | null;
+      email: string;
+      status: string;
+    }>;
+    const activeById = new Map(activeOrgMembers.map((m) => [m.id, m]));
+
+    const recipientMembers = ((channelMembersData || []) as Array<{ member_id: string }>)
+      .map((row) => activeById.get(row.member_id))
+      .filter(
+        (m): m is NonNullable<typeof m> =>
+          Boolean(m && m.id !== ctx.currentMember.id)
+      );
+
+    const mentionedIds = resolveChannelMentions(
+      content,
+      body.mentions,
+      recipientMembers,
+      ctx.currentMember.id
+    );
+
     const senderName = getMemberDisplayName(ctx.currentMember);
     const senderAvatar =
       ctx.currentMember.avatar_url || getMemberInitials(senderName);
@@ -218,6 +255,7 @@ export async function POST(
         sender_name: senderName,
         sender_avatar: senderAvatar,
         content,
+        mentions: mentionedIds,
         reply_to_id: replyToId,
         created_at: now,
       })
@@ -250,78 +288,11 @@ export async function POST(
 
     // Dispatch @mention and new-message notifications to active channel recipients
     try {
-      const [{ data: channelMembersData }, { data: orgMembersData }] =
-        await Promise.all([
-          ctx.db
-            .from("chat_channel_members")
-            .select("member_id")
-            .eq("channel_id", trimmedId),
-          ctx.db
-            .from("organization_members")
-            .select("id, display_name, email, status")
-            .eq("organization_id", ctx.organizationId)
-            .eq("status", "active"),
-        ]);
-
-      const activeOrgMembers = (orgMembersData || []) as Array<{
-        id: string;
-        display_name?: string | null;
-        email: string;
-        status: string;
-      }>;
-      const activeById = new Map(activeOrgMembers.map((m) => [m.id, m]));
-
-      const recipientMembers = ((channelMembersData || []) as Array<{ member_id: string }>)
-        .map((row) => activeById.get(row.member_id))
-        .filter(
-          (m): m is NonNullable<typeof m> =>
-            Boolean(m && m.id !== ctx.currentMember.id)
-        );
-
       if (recipientMembers.length > 0) {
-        const escapeRegex = (val: string) =>
-          val.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-        const matchesMention = (
-          text: string,
-          member: { display_name?: string | null; email: string }
-        ): boolean => {
-          const candidates = new Set<string>();
-          const fullName = member.display_name?.trim();
-          if (fullName) {
-            candidates.add(fullName);
-            const firstName = fullName.split(/\s+/)[0];
-            if (firstName && firstName.length >= 2) {
-              candidates.add(firstName);
-            }
-          }
-          const emailPrefix = member.email?.split("@")[0]?.trim();
-          if (emailPrefix && emailPrefix.length >= 2) {
-            candidates.add(emailPrefix);
-          }
-
-          for (const candidate of candidates) {
-            const pattern = new RegExp(
-              `(?:^|[\\s(])@${escapeRegex(candidate)}(?=$|[\\s.,!?;:)'"\\]])`,
-              "i"
-            );
-            if (pattern.test(text)) {
-              return true;
-            }
-          }
-          return false;
-        };
-
-        const mentionedIds: string[] = [];
-        const regularIds: string[] = [];
-
-        for (const member of recipientMembers) {
-          if (matchesMention(content, member)) {
-            mentionedIds.push(member.id);
-          } else {
-            regularIds.push(member.id);
-          }
-        }
+        const mentionedSet = new Set(mentionedIds);
+        const regularIds = recipientMembers
+          .filter((m) => !mentionedSet.has(m.id))
+          .map((m) => m.id);
 
         const isDirect = channel.type === "direct";
         const channelLabel = channel.name?.trim() || "channel";
