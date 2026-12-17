@@ -36,7 +36,7 @@ export const WORKSPACE_NAV_ITEMS: {
   {
     id: "meet",
     label: "Meet",
-    href: "/organization/dashboard?view=meet",
+    href: "/organization/meet",
     icon: Video,
   },
   {

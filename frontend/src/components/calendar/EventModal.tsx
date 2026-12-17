@@ -1,11 +1,16 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
 import {
   CalendarAttendeeRsvpStatus,
   OrganizationEvent,
   OrganizationMember,
 } from "@/lib/supabase/types";
+import {
+  extractJitsiRoomName,
+  generateFallbackOrgJitsiUrl,
+} from "@/lib/meet-utils";
 import {
   combineLocalDateTimeToIso,
   formatEventTimeSummary,
@@ -27,6 +32,7 @@ import {
   Pencil,
   RotateCcw,
   Search,
+  Sparkles,
   Trash2,
   Users,
   Video,
@@ -184,6 +190,7 @@ function EventModalContent({
   );
 
   const [submitting, setSubmitting] = useState(false);
+  const [generatingLink, setGeneratingLink] = useState(false);
   const [rsvpLoading, setRsvpLoading] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -223,6 +230,34 @@ function EventModalContent({
         ? prev.filter((m) => m !== mins)
         : [...prev, mins].sort((a, b) => a - b)
     );
+  };
+
+  const handleGenerateJitsiLink = async () => {
+    if (generatingLink) return;
+    setGeneratingLink(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/organization/meetings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: title.trim() || "Scheduled Team Meeting",
+          meeting_type: "scheduled",
+          status: "scheduled",
+          event_id: event?.id || null,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json?.meeting?.meeting_url) {
+        setMeetingUrl(json.meeting.meeting_url);
+        return;
+      }
+      setMeetingUrl(generateFallbackOrgJitsiUrl(currentMemberId, title));
+    } catch {
+      setMeetingUrl(generateFallbackOrgJitsiUrl(currentMemberId, title));
+    } finally {
+      setGeneratingLink(false);
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -484,15 +519,29 @@ function EventModalContent({
                     </span>
                   </div>
                   {event.status === "scheduled" && (
-                    <a
-                      href={event.meeting_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-[#0057FF] text-white hover:bg-[#0046CC] transition-colors flex-shrink-0"
-                    >
-                      <span>Join Meeting</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      {extractJitsiRoomName(event.meeting_url) && (
+                        <Link
+                          href={`/organization/meet?url=${encodeURIComponent(
+                            event.meeting_url
+                          )}&title=${encodeURIComponent(event.title)}`}
+                          onClick={onClose}
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#243354] text-[#D9B68F] hover:bg-[#1B2742] dark:bg-[#D9B68F] dark:text-[#0F172A] transition-colors"
+                        >
+                          <Video className="w-3.5 h-3.5" />
+                          <span>Join in Meet</span>
+                        </Link>
+                      )}
+                      <a
+                        href={event.meeting_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-[#0057FF] text-white hover:bg-[#0046CC] transition-colors"
+                      >
+                        <span>Join Meeting</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
                   )}
                 </div>
               )}
@@ -712,16 +761,31 @@ function EventModalContent({
 
               {/* Meeting URL */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-[var(--text-secondary)]">
-                  Meeting Link (optional)
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-bold text-[var(--text-secondary)]">
+                    Meeting Link (optional)
+                  </label>
+                  <button
+                    type="button"
+                    disabled={generatingLink}
+                    onClick={() => void handleGenerateJitsiLink()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#F5EBE0] text-[#243354] hover:bg-[#ebd9c3] dark:bg-[#243354] dark:text-[#D9B68F] dark:hover:bg-[#1B2742] border border-[#D9B68F]/50 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {generatingLink ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3 h-3" />
+                    )}
+                    <span>{generatingLink ? "Generating..." : "Generate Jitsi Link"}</span>
+                  </button>
+                </div>
                 <div className="relative">
                   <Video className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="url"
                     value={meetingUrl}
                     onChange={(e) => setMeetingUrl(e.target.value)}
-                    placeholder="https://meet.jit.si/lume-sync"
+                    placeholder="https://meet.jit.si/lume-org-..."
                     className="w-full pl-10 pr-3.5 py-2.5 rounded-xl text-sm bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[#0057FF]"
                   />
                 </div>

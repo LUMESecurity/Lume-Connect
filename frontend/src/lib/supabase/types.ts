@@ -275,4 +275,50 @@ export interface OrganizationNotification {
   actor_avatar?: string | null;
 }
 
+/* =========================================================================
+   Instant Video Calls & Scheduled Jitsi Meetings Types
+   ========================================================================= */
+
+export type OrganizationMeetingType = "instant" | "scheduled";
+export type OrganizationMeetingStatus = "scheduled" | "live" | "ended";
+
+export interface OrganizationMeetingParticipant {
+  id: string;
+  meeting_id: string;
+  organization_id: string;
+  member_id: string;
+  joined_at: string;
+  left_at?: string | null;
+  is_muted: boolean;
+  is_camera_off: boolean;
+  is_screen_sharing: boolean;
+  member?: Pick<
+    OrganizationMember,
+    "id" | "email" | "display_name" | "avatar_url" | "job_title" | "presence_status" | "status"
+  > | null;
+}
+
+export interface OrganizationMeeting {
+  id: string;
+  organization_id: string;
+  event_id?: string | null;
+  channel_id?: string | null;
+  title: string;
+  room_name: string;
+  meeting_url: string;
+  meeting_type: OrganizationMeetingType;
+  status: OrganizationMeetingStatus;
+  created_by?: string | null;
+  started_at: string;
+  ended_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  participants?: OrganizationMeetingParticipant[];
+  active_participant_count?: number;
+  creator?: Pick<
+    OrganizationMember,
+    "id" | "email" | "display_name" | "avatar_url"
+  > | null;
+}
+
 

@@ -144,6 +144,8 @@ function WorkspaceShellInner({
 
   const activeNav: WorkspaceNavId = pathname.startsWith("/organization/activity")
     ? "activity"
+    : pathname.startsWith("/organization/meet")
+    ? "meet"
     : pathname.startsWith("/organization/tasks")
     ? "tasks"
     : pathname.startsWith("/organization/calendar")

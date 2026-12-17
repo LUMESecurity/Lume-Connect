@@ -127,6 +127,8 @@ function DashboardContent() {
       router.replace("/organization/calendar");
     } else if (viewParam === "activity") {
       router.replace("/organization/activity");
+    } else if (viewParam === "meet") {
+      router.replace("/organization/meet");
     }
   }, [viewParam, router]);
 
@@ -333,6 +335,26 @@ function DashboardContent() {
             </div>
           </div>
           <ArrowRight className="w-4 h-4 text-[#94A3B8] group-hover:text-[#D9B68F] group-hover:translate-x-1 transition-all" />
+        </Link>
+
+        <Link
+          href="/organization/meet"
+          className="group bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] hover:border-[#0057FF] p-5 shadow-2xs hover:shadow-md transition-all flex items-center justify-between"
+        >
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-[#0057FF]/10 text-[#0057FF] dark:bg-[#0057FF]/20 dark:text-[#60A5FA] group-hover:bg-[#0057FF] group-hover:text-white flex items-center justify-center transition-colors">
+              <Video className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-[var(--text-primary)] group-hover:text-[#0057FF] dark:group-hover:text-[#60A5FA] transition-colors">
+                Video Meetings (Meet Now)
+              </h3>
+              <p className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
+                Instant Jitsi calls &amp; screen sharing
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-[#94A3B8] group-hover:text-[#0057FF] group-hover:translate-x-1 transition-all" />
         </Link>
 
         <Link
