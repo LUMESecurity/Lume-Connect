@@ -22,6 +22,7 @@ import {
   Calendar,
   CheckCircle2,
   CheckSquare,
+  CreditCard,
   FolderOpen,
   KeyRound,
   Mail,
@@ -271,7 +272,7 @@ function DashboardContent() {
                   Workspace Settings
                 </h3>
                 <p className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
-                  Branding, domains & members
+                  Branding, domains &amp; members
                 </p>
               </div>
             </div>
@@ -293,6 +294,28 @@ function DashboardContent() {
               </div>
             </div>
           </div>
+        )}
+
+        {isOrgAdmin && (
+          <Link
+            href="/organization/settings/billing"
+            className="group bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-subtle)] hover:border-[#D9B68F] p-5 shadow-2xs hover:shadow-md transition-all flex items-center justify-between"
+          >
+            <div className="flex items-center gap-3.5">
+              <div className="w-11 h-11 rounded-xl bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] group-hover:bg-[#243354] group-hover:text-[#D9B68F] flex items-center justify-center transition-colors">
+                <CreditCard className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[var(--text-primary)] group-hover:text-[#243354] dark:group-hover:text-[#D9B68F] transition-colors">
+                  Subscription &amp; Billing
+                </h3>
+                <p className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
+                  Plans, seat limits &amp; invoices
+                </p>
+              </div>
+            </div>
+            <ArrowRight className="w-4 h-4 text-[#94A3B8] group-hover:text-[#D9B68F] group-hover:translate-x-1 transition-all" />
+          </Link>
         )}
 
         <Link

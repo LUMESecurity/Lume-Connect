@@ -9,6 +9,7 @@ import {
   verifyOrgSession,
 } from "@/lib/supabase/server";
 import { MemberStatus, UserRole } from "@/lib/supabase/types";
+import { enforceSeatLimitAvailable } from "@/lib/supabase/billing-server";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DOMAIN_REGEX = /^@?([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$/;
@@ -53,12 +54,21 @@ export async function GET(request: Request) {
       console.warn("[API GET /api/organization/settings] Members query warning:", membersError.message);
     }
 
+    const seatCheck = await enforceSeatLimitAvailable(
+      db,
+      adminClient,
+      session.organizationId!,
+      session.organization
+    );
+
     return NextResponse.json(
       {
         success: true,
         organization: orgData || session.organization,
         members: membersData || (session.member ? [session.member] : []),
         role: session.role,
+        seatUsage: seatCheck.seatUsage,
+        planName: seatCheck.planName,
       },
       { status: 200 }
     );
@@ -308,6 +318,17 @@ export async function POST(request: Request) {
     const adminClient = createSupabaseAdminClient();
     const ssrClient = await createSupabaseServerClient();
     const db = adminClient ?? ssrClient;
+
+    // 0. Enforce seat limit: (active + invited) < seat_limit
+    const seatCheck = await enforceSeatLimitAvailable(
+      db,
+      adminClient,
+      session.organizationId!,
+      session.organization
+    );
+    if (!seatCheck.allowed && seatCheck.errorResponse) {
+      return seatCheck.errorResponse;
+    }
 
     // 1. Fetch organization to enforce allowed_domains
     let allowedDomains: string[] = [];

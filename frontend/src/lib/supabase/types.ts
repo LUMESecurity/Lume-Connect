@@ -325,6 +325,73 @@ export interface OrganizationNotification {
 }
 
 /* =========================================================================
+   Subscription, Seat Licensing & Billing Types
+   ========================================================================= */
+
+export type SubscriptionPlanSlug = "starter" | "growth" | "enterprise";
+export type BillingCycle = "monthly" | "annual";
+export type SubscriptionStatus = "active" | "trialing" | "past_due" | "canceled";
+export type InvoiceStatus = "paid" | "open" | "void" | "uncollectible";
+
+export interface SubscriptionPlan {
+  id: string;
+  slug: SubscriptionPlanSlug;
+  name: string;
+  description?: string | null;
+  monthly_price_cents: number;
+  annual_price_cents: number;
+  seat_limit: number;
+  features: string[];
+  is_active: boolean;
+  sort_order: number;
+}
+
+export interface OrganizationSubscription {
+  id: string;
+  organization_id: string;
+  plan_id: string;
+  billing_cycle: BillingCycle;
+  status: SubscriptionStatus;
+  seat_limit: number;
+  current_period_start: string;
+  current_period_end: string;
+  billing_email?: string | null;
+  billing_address?: string | null;
+  tax_id?: string | null;
+  created_at: string;
+  updated_at: string;
+  plan?: SubscriptionPlan | null;
+}
+
+export interface OrganizationInvoice {
+  id: string;
+  organization_id: string;
+  subscription_id?: string | null;
+  invoice_number: string;
+  plan_name: string;
+  billing_cycle: BillingCycle;
+  amount_cents: number;
+  currency: string;
+  status: InvoiceStatus;
+  period_start: string;
+  period_end: string;
+  issued_at: string;
+  paid_at?: string | null;
+  billing_email?: string | null;
+  billing_address?: string | null;
+  tax_id?: string | null;
+  pdf_url?: string | null;
+  created_at: string;
+}
+
+export interface SeatUsageSummary {
+  active_count: number;
+  invited_count: number;
+  deactivated_count: number;
+  used_seats: number;
+  seat_limit: number;
+  available_seats: number;
+  is_limit_reached: boolean;
    Ticket 1.12: Global Workspace Search & Discovery Types
    ========================================================================= */
 

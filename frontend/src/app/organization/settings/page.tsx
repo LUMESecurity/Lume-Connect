@@ -11,6 +11,7 @@ import {
   Organization,
   OrganizationMember,
   PresenceStatus,
+  SeatUsageSummary,
   UserRole,
 } from "@/lib/supabase/types";
 import {
@@ -19,6 +20,7 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  CreditCard,
   Globe,
   Loader2,
   Lock,
@@ -120,8 +122,11 @@ export default function WorkspaceSettingsPage() {
   const [addDisplayName, setAddDisplayName] = useState("");
   const [addJobTitle, setAddJobTitle] = useState("");
   const [addPhone, setAddPhone] = useState("");
+  const [addStatus, setAddStatus] = useState<"invited" | "active">("invited");
   const [addingEmployee, setAddingEmployee] = useState(false);
   const [addModalError, setAddModalError] = useState<string | null>(null);
+  const [seatUsage, setSeatUsage] = useState<SeatUsageSummary | null>(null);
+  const [planName, setPlanName] = useState<string>("Starter");
 
   // Remove Employee Modal state
   const [memberToRemove, setMemberToRemove] = useState<OrganizationMember | null>(null);
@@ -162,6 +167,12 @@ export default function WorkspaceSettingsPage() {
         }
         if (Array.isArray(json.members)) {
           setMembers(json.members);
+        }
+        if (json.seatUsage) {
+          setSeatUsage(json.seatUsage);
+        }
+        if (typeof json.planName === "string") {
+          setPlanName(json.planName);
         }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Error loading settings";
@@ -270,14 +281,38 @@ export default function WorkspaceSettingsPage() {
     }
   };
 
-  // Add Employee Submission
+  // Helper to recompute seat usage locally after member mutations
+  const syncLocalSeatUsage = (updatedMembers: OrganizationMember[]) => {
+    setSeatUsage((prev) => {
+      if (!prev) return prev;
+      const activeCount = updatedMembers.filter((m) => m.status === "active").length;
+      const invitedCount = updatedMembers.filter((m) => m.status === "invited").length;
+      const deactivatedCount = updatedMembers.filter((m) => m.status === "deactivated").length;
+      const usedSeats = activeCount + invitedCount;
+      return {
+        ...prev,
+        active_count: activeCount,
+        invited_count: invitedCount,
+        deactivated_count: deactivatedCount,
+        used_seats: usedSeats,
+        available_seats: Math.max(0, prev.seat_limit - usedSeats),
+        is_limit_reached: usedSeats >= prev.seat_limit,
+      };
+    });
+  };
+
+  // Add / Invite Employee Submission
   const handleAddEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
     setAddModalError(null);
     setAddingEmployee(true);
 
     try {
-      const res = await fetch("/api/organization/settings", {
+      const endpoint =
+        addStatus === "invited"
+          ? "/api/organization/invites"
+          : "/api/organization/settings";
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -286,7 +321,7 @@ export default function WorkspaceSettingsPage() {
           display_name: addDisplayName,
           job_title: addJobTitle,
           phone: addPhone,
-          status: "active",
+          status: addStatus,
         }),
       });
 
@@ -295,14 +330,25 @@ export default function WorkspaceSettingsPage() {
         throw new Error(json.error || "Failed to add employee.");
       }
 
-      setMembers([...members, json.member]);
+      const nextMembers = [...members, json.member];
+      setMembers(nextMembers);
+      if (json.seatUsage) {
+        setSeatUsage(json.seatUsage);
+      } else {
+        syncLocalSeatUsage(nextMembers);
+      }
       setShowAddModal(false);
       setAddEmail("");
       setAddDisplayName("");
       setAddJobTitle("");
       setAddPhone("");
       setAddRole("member");
-      setSuccessMsg(`Employee ${json.member.email} added successfully.`);
+      setAddStatus("invited");
+      setSuccessMsg(
+        addStatus === "invited"
+          ? `Invitation sent to ${json.member.email}.`
+          : `Employee ${json.member.email} added successfully.`
+      );
       setTimeout(() => setSuccessMsg(null), 4000);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to add employee.";
@@ -330,7 +376,9 @@ export default function WorkspaceSettingsPage() {
         throw new Error(json.error || "Failed to update member role.");
       }
 
-      setMembers(members.map((m) => (m.id === member.id ? json.member : m)));
+      const nextMembers = members.map((m) => (m.id === member.id ? json.member : m));
+      setMembers(nextMembers);
+      syncLocalSeatUsage(nextMembers);
       setSuccessMsg(`Role for ${member.email} updated to ${newRole}.`);
       setTimeout(() => setSuccessMsg(null), 4000);
     } catch (err: unknown) {
@@ -359,7 +407,9 @@ export default function WorkspaceSettingsPage() {
         throw new Error(json.error || "Failed to change member status.");
       }
 
-      setMembers(members.map((m) => (m.id === member.id ? json.member : m)));
+      const nextMembers = members.map((m) => (m.id === member.id ? json.member : m));
+      setMembers(nextMembers);
+      syncLocalSeatUsage(nextMembers);
       setSuccessMsg(
         `Account for ${member.email} has been ${
           newStatus === "deactivated" ? "deactivated and active sessions revoked" : "reactivated"
@@ -391,7 +441,9 @@ export default function WorkspaceSettingsPage() {
         throw new Error(json.error || "Failed to remove employee.");
       }
 
-      setMembers(members.filter((m) => m.id !== memberToRemove.id));
+      const nextMembers = members.filter((m) => m.id !== memberToRemove.id);
+      setMembers(nextMembers);
+      syncLocalSeatUsage(nextMembers);
       setSuccessMsg(`Employee ${memberToRemove.email} removed and access revoked.`);
       setMemberToRemove(null);
       setTimeout(() => setSuccessMsg(null), 4000);
@@ -487,18 +539,56 @@ export default function WorkspaceSettingsPage() {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setAddModalError(null);
-              setShowAddModal(true);
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#243354] text-white hover:bg-[#1A253D] shadow-xs transition-colors self-start sm:self-auto cursor-pointer"
-          >
-            <UserPlus className="w-4 h-4 text-[#D9B68F]" />
-            <span>+ Add Employee</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+            {seatUsage && (
+              <Link
+                href="/organization/settings/billing"
+                className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold border transition-colors ${
+                  seatUsage.is_limit_reached
+                    ? "bg-red-50 text-red-700 border-red-200 hover:bg-red-100"
+                    : "bg-white text-[#243354] border-slate-200 hover:border-[#243354]"
+                }`}
+              >
+                <CreditCard className="w-4 h-4" />
+                <span>
+                  {planName}: {seatUsage.used_seats}/{seatUsage.seat_limit} seats
+                </span>
+              </Link>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setAddModalError(null);
+                setShowAddModal(true);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#243354] text-white hover:bg-[#1A253D] shadow-xs transition-colors cursor-pointer"
+            >
+              <UserPlus className="w-4 h-4 text-[#D9B68F]" />
+              <span>+ Invite / Add Employee</span>
+            </button>
+          </div>
         </div>
+
+        {/* Seat Limit Reached Warning */}
+        {seatUsage?.is_limit_reached && (
+          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
+              <span>
+                <strong>Seat limit reached ({seatUsage.used_seats}/{seatUsage.seat_limit} used).</strong>{" "}
+                Upgrade your plan or deactivate unused accounts below before inviting new employees.
+              </span>
+            </div>
+            <Link
+              href="/organization/settings/billing"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#243354] text-white hover:bg-[#1A253D] self-start sm:self-auto"
+            >
+              <CreditCard className="w-3.5 h-3.5 text-[#D9B68F]" />
+              <span>Upgrade Plan</span>
+            </Link>
+          </div>
+        )}
 
         {/* Section 1: Workspace Settings Card */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
@@ -903,9 +993,20 @@ export default function WorkspaceSettingsPage() {
             </div>
 
             {addModalError && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                <span>{addModalError}</span>
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs space-y-2">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                  <span>{addModalError}</span>
+                </div>
+                {addModalError.toLowerCase().includes("seat limit") && (
+                  <Link
+                    href="/organization/settings/billing"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-[#243354] text-white hover:bg-[#1A253D]"
+                  >
+                    <CreditCard className="w-3 h-3 text-[#D9B68F]" />
+                    <span>Upgrade Plan &amp; Billing</span>
+                  </Link>
+                )}
               </div>
             )}
 
@@ -943,6 +1044,36 @@ export default function WorkspaceSettingsPage() {
                   <option value="manager">Manager</option>
                   <option value="org_admin">Organization Admin</option>
                 </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  Onboarding Mode
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAddStatus("invited")}
+                    className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                      addStatus === "invited"
+                        ? "bg-[#243354] text-white border-[#243354]"
+                        : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    Send Invite (Invited)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAddStatus("active")}
+                    className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                      addStatus === "active"
+                        ? "bg-[#243354] text-white border-[#243354]"
+                        : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    Add Active Now
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-1">

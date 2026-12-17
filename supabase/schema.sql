@@ -1390,6 +1390,21 @@ END
 $$;
 
 -- =========================================================
+-- 10. Subscription Plans, Organization Subscriptions & Invoices
+-- =========================================================
+
+-- 10.1 Subscription Plans Catalog
+CREATE TABLE IF NOT EXISTS public.subscription_plans (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug TEXT NOT NULL UNIQUE CHECK (slug IN ('starter', 'growth', 'enterprise')),
+    name TEXT NOT NULL,
+    description TEXT,
+    monthly_price_cents INTEGER NOT NULL CHECK (monthly_price_cents >= 0),
+    annual_price_cents INTEGER NOT NULL CHECK (annual_price_cents >= 0),
+    seat_limit INTEGER NOT NULL CHECK (seat_limit > 0),
+    features JSONB NOT NULL DEFAULT '[]'::jsonb,
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    sort_order INTEGER NOT NULL DEFAULT 0,
 -- 10. Ticket 1.7: Teams, Channel Member Management & @Mentions
 -- =========================================================
 
@@ -1404,6 +1419,233 @@ CREATE TABLE IF NOT EXISTS public.organization_teams (
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
+-- Seed canonical Starter, Growth, and Enterprise plans idempotently
+INSERT INTO public.subscription_plans (
+    slug,
+    name,
+    description,
+    monthly_price_cents,
+    annual_price_cents,
+    seat_limit,
+    features,
+    is_active,
+    sort_order
+)
+VALUES
+    (
+        'starter',
+        'Starter',
+        'Essential workspace communication & collaboration for small teams.',
+        2900,
+        29000,
+        10,
+        '["Up to 10 active or invited seats","Team & direct chat channels","Shared organization calendar","Kanban sprint task board","Standard email support"]'::jsonb,
+        true,
+        1
+    ),
+    (
+        'growth',
+        'Growth',
+        'Scaled collaboration, domain policies & RBAC for growing organizations.',
+        7900,
+        79000,
+        50,
+        '["Up to 50 active or invited seats","Allowed email domain enforcement","Priority real-time notifications","Role-based access control (Admin, Manager, Member)","Priority support & audit history"]'::jsonb,
+        true,
+        2
+    ),
+    (
+        'enterprise',
+        'Enterprise',
+        'High-capacity multi-department deployment with dedicated governance.',
+        19900,
+        199000,
+        250,
+        '["Up to 250 active or invited seats","Custom domain & session revocation controls","Dedicated onboarding & SLA guarantee","Invoice & tax ID compliance reporting","24/7 enterprise security support"]'::jsonb,
+        true,
+        3
+    )
+ON CONFLICT (slug) DO UPDATE SET
+    name = EXCLUDED.name,
+    description = EXCLUDED.description,
+    monthly_price_cents = EXCLUDED.monthly_price_cents,
+    annual_price_cents = EXCLUDED.annual_price_cents,
+    seat_limit = EXCLUDED.seat_limit,
+    features = EXCLUDED.features,
+    is_active = EXCLUDED.is_active,
+    sort_order = EXCLUDED.sort_order,
+    updated_at = timezone('utc'::text, now());
+
+-- 10.2 Organization Subscriptions
+CREATE TABLE IF NOT EXISTS public.organization_subscriptions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL UNIQUE REFERENCES public.organizations(id) ON DELETE CASCADE,
+    plan_id UUID NOT NULL REFERENCES public.subscription_plans(id) ON DELETE RESTRICT,
+    billing_cycle TEXT NOT NULL DEFAULT 'monthly'
+        CHECK (billing_cycle IN ('monthly', 'annual')),
+    status TEXT NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'trialing', 'past_due', 'canceled')),
+    seat_limit INTEGER NOT NULL CHECK (seat_limit > 0),
+    current_period_start TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    current_period_end TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT (timezone('utc'::text, now()) + interval '1 month'),
+    billing_email TEXT,
+    billing_address TEXT,
+    tax_id TEXT,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_organization_subscriptions_org_id
+    ON public.organization_subscriptions(organization_id);
+CREATE INDEX IF NOT EXISTS idx_organization_subscriptions_plan_id
+    ON public.organization_subscriptions(plan_id);
+
+-- 10.3 Organization Invoices
+CREATE TABLE IF NOT EXISTS public.organization_invoices (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    subscription_id UUID REFERENCES public.organization_subscriptions(id) ON DELETE SET NULL,
+    invoice_number TEXT NOT NULL UNIQUE,
+    plan_name TEXT NOT NULL,
+    billing_cycle TEXT NOT NULL DEFAULT 'monthly'
+        CHECK (billing_cycle IN ('monthly', 'annual')),
+    amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+    currency TEXT NOT NULL DEFAULT 'USD',
+    status TEXT NOT NULL DEFAULT 'paid'
+        CHECK (status IN ('paid', 'open', 'void', 'uncollectible')),
+    period_start TIMESTAMP WITH TIME ZONE NOT NULL,
+    period_end TIMESTAMP WITH TIME ZONE NOT NULL,
+    issued_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    paid_at TIMESTAMP WITH TIME ZONE,
+    billing_email TEXT,
+    billing_address TEXT,
+    tax_id TEXT,
+    pdf_url TEXT,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_organization_invoices_org_issued
+    ON public.organization_invoices(organization_id, issued_at DESC);
+
+-- 10.4 RLS & Write Lockdown (Block direct client writes; server service_role manages mutations)
+ALTER TABLE public.subscription_plans ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organization_subscriptions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organization_invoices ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Authenticated users can read active plans" ON public.subscription_plans;
+CREATE POLICY "Authenticated users can read active plans"
+ON public.subscription_plans
+FOR SELECT
+TO authenticated
+USING (
+    is_active = true
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+);
+
+DROP POLICY IF EXISTS "Org admins can view own organization subscription" ON public.organization_subscriptions;
+CREATE POLICY "Org admins can view own organization subscription"
+ON public.organization_subscriptions
+FOR SELECT
+TO authenticated
+USING (
+    public.is_org_admin_for(organization_id)
+);
+
+DROP POLICY IF EXISTS "Org admins can view own organization invoices" ON public.organization_invoices;
+CREATE POLICY "Org admins can view own organization invoices"
+ON public.organization_invoices
+FOR SELECT
+TO authenticated
+USING (
+    public.is_org_admin_for(organization_id)
+);
+
+REVOKE INSERT, UPDATE, DELETE ON public.subscription_plans FROM anon, authenticated;
+REVOKE INSERT, UPDATE, DELETE ON public.organization_subscriptions FROM anon, authenticated;
+REVOKE INSERT, UPDATE, DELETE ON public.organization_invoices FROM anon, authenticated;
+
+GRANT SELECT ON public.subscription_plans TO authenticated;
+GRANT SELECT ON public.organization_subscriptions TO authenticated;
+GRANT SELECT ON public.organization_invoices TO authenticated;
+
+-- 10.5 Auto-provision Starter subscription on new organization creation & backfill existing orgs
+CREATE OR REPLACE FUNCTION public.provision_default_org_subscription()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    starter_plan RECORD;
+BEGIN
+    SELECT id, seat_limit INTO starter_plan
+    FROM public.subscription_plans
+    WHERE slug = 'starter'
+    LIMIT 1;
+
+    IF starter_plan.id IS NOT NULL THEN
+        INSERT INTO public.organization_subscriptions (
+            organization_id,
+            plan_id,
+            billing_cycle,
+            status,
+            seat_limit,
+            current_period_start,
+            current_period_end,
+            billing_email
+        )
+        VALUES (
+            NEW.id,
+            starter_plan.id,
+            'monthly',
+            'active',
+            starter_plan.seat_limit,
+            timezone('utc'::text, now()),
+            timezone('utc'::text, now()) + interval '1 month',
+            NEW.email
+        )
+        ON CONFLICT (organization_id) DO NOTHING;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_provision_default_org_subscription ON public.organizations;
+CREATE TRIGGER trg_provision_default_org_subscription
+AFTER INSERT ON public.organizations
+FOR EACH ROW
+EXECUTE FUNCTION public.provision_default_org_subscription();
+
+-- Backfill Starter subscriptions for any existing organizations
+INSERT INTO public.organization_subscriptions (
+    organization_id,
+    plan_id,
+    billing_cycle,
+    status,
+    seat_limit,
+    current_period_start,
+    current_period_end,
+    billing_email
+)
+SELECT
+    o.id,
+    sp.id,
+    'monthly',
+    'active',
+    sp.seat_limit,
+    timezone('utc'::text, now()),
+    timezone('utc'::text, now()) + interval '1 month',
+    o.email
+FROM public.organizations o
+CROSS JOIN LATERAL (
+    SELECT id, seat_limit
+    FROM public.subscription_plans
+    WHERE slug = 'starter'
+    LIMIT 1
+) sp
+WHERE o.role <> 'super_admin'
+ON CONFLICT (organization_id) DO NOTHING;
 ALTER TABLE public.organization_teams
     ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE,
     ADD COLUMN IF NOT EXISTS description TEXT,
