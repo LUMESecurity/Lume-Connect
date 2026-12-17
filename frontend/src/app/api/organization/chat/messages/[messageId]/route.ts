@@ -5,6 +5,7 @@ import {
   requireOrgApiContext,
   UUID_REGEX,
 } from "@/lib/supabase/org-api";
+import { CHAT_ATTACHMENTS_BUCKET } from "@/lib/supabase/chat-server";
 
 // PATCH /api/organization/chat/messages/[messageId] - Edit own message
 export async function PATCH(
@@ -129,6 +130,11 @@ export async function DELETE(
       .update({
         deleted_at: new Date().toISOString(),
         content: "",
+        attachment_url: null,
+        attachment_path: null,
+        attachment_name: null,
+        attachment_size: null,
+        attachment_type: null,
       })
       .eq("id", trimmedId)
       .eq("organization_id", ctx.organizationId)
@@ -137,6 +143,14 @@ export async function DELETE(
 
     if (delErr) {
       return NextResponse.json({ error: delErr.message }, { status: 500 });
+    }
+
+    if (existing.attachment_path) {
+      const storageClient = ctx.adminClient ?? ctx.db;
+      await storageClient.storage
+        .from(CHAT_ATTACHMENTS_BUCKET)
+        .remove([existing.attachment_path])
+        .catch(() => null);
     }
 
     return NextResponse.json({ success: true, message: deletedMsg }, { status: 200 });

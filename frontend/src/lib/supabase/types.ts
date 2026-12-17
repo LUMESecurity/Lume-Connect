@@ -155,7 +155,16 @@ export interface ChatReplyPreview {
   sender_id?: string | null;
   sender_name?: string | null;
   content: string;
+  attachment_name?: string | null;
   deleted_at?: string | null;
+}
+
+export interface ChatMessageAttachment {
+  attachment_url?: string | null;
+  attachment_path?: string | null;
+  attachment_name?: string | null;
+  attachment_size?: number | null;
+  attachment_type?: string | null;
 }
 
 export interface ChatMessage {
@@ -166,6 +175,11 @@ export interface ChatMessage {
   sender_name?: string | null;
   sender_avatar?: string | null;
   content: string;
+  attachment_url?: string | null;
+  attachment_path?: string | null;
+  attachment_name?: string | null;
+  attachment_size?: number | null;
+  attachment_type?: string | null;
   reply_to_id?: string | null;
   reply_to?: ChatReplyPreview | null;
   edited_at?: string | null;
