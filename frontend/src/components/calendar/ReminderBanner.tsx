@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { OrganizationEventReminder } from "@/lib/supabase/types";
 import { formatLocalTime } from "@/lib/calendar-utils";
-import { BellRing, Clock, ExternalLink, X } from "lucide-react";
+import { extractJitsiRoomName } from "@/lib/meet-utils";
+import { BellRing, Clock, ExternalLink, Video, X } from "lucide-react";
 
 interface ReminderBannerProps {
   reminders: OrganizationEventReminder[];
@@ -83,15 +85,27 @@ export function ReminderBanner({
 
             <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
               {ev.meeting_url && (
-                <a
-                  href={ev.meeting_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#0057FF] text-white hover:bg-[#0046CC] transition-colors shadow-xs"
-                >
-                  <span>Join</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
+                extractJitsiRoomName(ev.meeting_url) ? (
+                  <Link
+                    href={`/organization/meet?url=${encodeURIComponent(
+                      ev.meeting_url
+                    )}&title=${encodeURIComponent(ev.title)}`}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#0057FF] text-white hover:bg-[#0046CC] transition-colors shadow-xs"
+                  >
+                    <Video className="w-3.5 h-3.5" />
+                    <span>Join in Meet</span>
+                  </Link>
+                ) : (
+                  <a
+                    href={ev.meeting_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#0057FF] text-white hover:bg-[#0046CC] transition-colors shadow-xs"
+                  >
+                    <span>Join</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )
               )}
 
               <button

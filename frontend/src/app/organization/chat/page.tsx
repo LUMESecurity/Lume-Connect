@@ -1,7 +1,8 @@
 "use client";
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { useWorkspacePresence } from "@/lib/supabase/presence";
 import {
@@ -42,6 +43,7 @@ import {
   Trash2,
   UploadCloud,
   Users,
+  Video,
   X,
 } from "lucide-react";
 
@@ -243,6 +245,7 @@ function renderMessageWithMentions(
 }
 
 function OrganizationChatContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const requestedChannelId = searchParams.get("channelId");
   const requestedMessageId = searchParams.get("messageId");
@@ -288,6 +291,7 @@ function OrganizationChatContent() {
     activeIndex: number;
   }>({ open: false, query: "", startIndex: 0, endIndex: 0, activeIndex: 0 });
   const [sending, setSending] = useState(false);
+  const [startingCall, setStartingCall] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
@@ -1120,6 +1124,63 @@ function OrganizationChatContent() {
     }
   };
 
+  // Start a Jitsi video call directly from the active Group Channel or 1-on-1 DM
+  const handleStartVideoCall = async () => {
+    if (!activeChannel || !activeChannelId || startingCall) return;
+    setStartingCall(true);
+    setErrorMsg(null);
+
+    const callTitle =
+      activeChannel.type === "group"
+        ? `#${activeChannel.name || "channel"} Video Call`
+        : `Call with ${activePeer?.display_name || activePeer?.email?.split("@")[0] || "Teammate"}`;
+
+    try {
+      const res = await fetch("/api/organization/meetings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: callTitle,
+          channel_id: activeChannelId,
+          meeting_type: "instant",
+          status: "live",
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.status === 503 && json?.tableMissing) {
+        setErrorMsg(
+          json.error ||
+            "Meetings table not initialized yet. Run the latest supabase/schema.sql first."
+        );
+        return;
+      }
+      if (!res.ok || !json.meeting) {
+        setErrorMsg(json?.error || "Failed to start video call.");
+        return;
+      }
+
+      const meetingId = json.meeting.id as string;
+      const joinPath = `/organization/meet?meetingId=${meetingId}&autoJoin=1`;
+
+      // Post a quick invite message into the chat channel so teammates can join
+      await fetch(`/api/organization/chat/channels/${activeChannelId}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          content: `Started a video call: ${callTitle}\nJoin call: ${joinPath}`,
+        }),
+      }).catch(() => null);
+
+      router.push(joinPath);
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Network error starting video call."
+      );
+    } finally {
+      setStartingCall(false);
+    }
+  };
+
   // File attachment selection & validation
   const handleSelectAttachmentFile = useCallback((file: File | null | undefined) => {
     if (!file) return;
@@ -1876,6 +1937,14 @@ function OrganizationChatContent() {
           {activeChannel ? (
             <>
               <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileShowThread(false)}
+                className="md:hidden p-1.5 rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
+                aria-label="Back to channels"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
                 <button
                   type="button"
                   onClick={() => setMobileShowThread(false)}
@@ -1961,6 +2030,24 @@ function OrganizationChatContent() {
                   <span className="hidden sm:inline">Manage</span>
                 </button>
               )}
+              </div>
+
+              <button
+                type="button"
+                disabled={startingCall}
+                onClick={() => void handleStartVideoCall()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#243354] hover:bg-[#1B2742] text-[#D9B68F] dark:bg-[#D9B68F] dark:hover:bg-[#c59b6d] dark:text-[#0F172A] shadow-2xs transition-colors cursor-pointer disabled:opacity-50 flex-shrink-0"
+                title="Start a Jitsi video call in this conversation"
+              >
+                {startingCall ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Video className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden sm:inline">
+                  {startingCall ? "Starting..." : "Start Video Call"}
+                </span>
+              </button>
             </>
           ) : (
             <div className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
@@ -2116,6 +2203,24 @@ function OrganizationChatContent() {
                               (edited)
                             </span>
                           )}
+                          {(() => {
+                            const meetMatch = msg.content.match(
+                              /\/organization\/meet\?meetingId=[a-zA-Z0-9-]+(?:&autoJoin=1)?/
+                            );
+                            if (!meetMatch) return null;
+                            return (
+                              <div className="mt-2">
+                                <Link
+                                  href={meetMatch[0]}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#0057FF] hover:bg-[#0046CC] text-white shadow-2xs transition-colors"
+                                >
+                                  <Video className="w-3.5 h-3.5" />
+                                  <span>Join Video Call</span>
+                                </Link>
+                              </div>
+                            );
+                          })()}
+                        </div>
 
                           {/* File Attachment Card & Inline Image Thumbnail */}
                           {(msg.attachment_name || msg.attachment_url || msg.attachment_path) && (

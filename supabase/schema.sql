@@ -1390,6 +1390,25 @@ END
 $$;
 
 -- =========================================================
+-- 10. Instant Video Calls & Scheduled Jitsi Meetings
+-- =========================================================
+
+-- 10.1 Organization Meetings
+CREATE TABLE IF NOT EXISTS public.organization_meetings (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    event_id UUID NULL REFERENCES public.organization_events(id) ON DELETE SET NULL,
+    channel_id UUID NULL REFERENCES public.chat_channels(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    room_name TEXT NOT NULL UNIQUE,
+    meeting_url TEXT NOT NULL,
+    meeting_type TEXT NOT NULL DEFAULT 'instant'
+        CHECK (meeting_type IN ('instant', 'scheduled')),
+    status TEXT NOT NULL DEFAULT 'live'
+        CHECK (status IN ('scheduled', 'live', 'ended')),
+    created_by UUID NULL REFERENCES public.organization_members(id) ON DELETE SET NULL,
+    started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    ended_at TIMESTAMP WITH TIME ZONE NULL,
 -- 10. Subscription Plans, Organization Subscriptions & Invoices
 -- =========================================================
 
@@ -1495,6 +1514,46 @@ CREATE TABLE IF NOT EXISTS public.organization_subscriptions (
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
+CREATE INDEX IF NOT EXISTS idx_organization_meetings_org_status_started
+    ON public.organization_meetings(organization_id, status, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_organization_meetings_event_id
+    ON public.organization_meetings(event_id);
+CREATE INDEX IF NOT EXISTS idx_organization_meetings_channel_id
+    ON public.organization_meetings(channel_id);
+
+ALTER TABLE public.organization_meetings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organization_meetings REPLICA IDENTITY FULL;
+
+-- 10.2 Organization Meeting Participants
+CREATE TABLE IF NOT EXISTS public.organization_meeting_participants (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    meeting_id UUID NOT NULL REFERENCES public.organization_meetings(id) ON DELETE CASCADE,
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    member_id UUID NOT NULL REFERENCES public.organization_members(id) ON DELETE CASCADE,
+    joined_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    left_at TIMESTAMP WITH TIME ZONE NULL,
+    is_muted BOOLEAN NOT NULL DEFAULT false,
+    is_camera_off BOOLEAN NOT NULL DEFAULT false,
+    is_screen_sharing BOOLEAN NOT NULL DEFAULT false,
+    CONSTRAINT uq_organization_meeting_participants UNIQUE (meeting_id, member_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_organization_meeting_participants_meeting_left
+    ON public.organization_meeting_participants(meeting_id, left_at);
+CREATE INDEX IF NOT EXISTS idx_organization_meeting_participants_org_member
+    ON public.organization_meeting_participants(organization_id, member_id);
+
+ALTER TABLE public.organization_meeting_participants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organization_meeting_participants REPLICA IDENTITY FULL;
+
+-- RLS Policies for organization_meetings
+DROP POLICY IF EXISTS "Org members can view same-org meetings" ON public.organization_meetings;
+DROP POLICY IF EXISTS "Org members can create same-org meetings" ON public.organization_meetings;
+DROP POLICY IF EXISTS "Org members can update same-org meetings" ON public.organization_meetings;
+DROP POLICY IF EXISTS "Creators and org admins can delete meetings" ON public.organization_meetings;
+
+CREATE POLICY "Org members can view same-org meetings"
+ON public.organization_meetings
 CREATE INDEX IF NOT EXISTS idx_organization_subscriptions_org_id
     ON public.organization_subscriptions(organization_id);
 CREATE INDEX IF NOT EXISTS idx_organization_subscriptions_plan_id
@@ -1720,12 +1779,19 @@ USING (
     OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
 );
 
+CREATE POLICY "Org members can create same-org meetings"
+ON public.organization_meetings
 CREATE POLICY "Org members can create same-org teams"
 ON public.organization_teams
 FOR INSERT
 TO authenticated
 WITH CHECK (
     organization_id = public.current_user_organization_id()
+    AND (created_by IS NULL OR created_by = public.current_user_member_id())
+);
+
+CREATE POLICY "Org members can update same-org meetings"
+ON public.organization_meetings
 );
 
 CREATE POLICY "Team admins and org admins can update teams"
@@ -1734,6 +1800,15 @@ FOR UPDATE
 TO authenticated
 USING (
     organization_id = public.current_user_organization_id()
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+)
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+);
+
+CREATE POLICY "Creators and org admins can delete meetings"
+ON public.organization_meetings
     AND (
         public.is_org_admin_for(organization_id)
         OR created_by = public.current_user_member_id()
@@ -1756,6 +1831,19 @@ TO authenticated
 USING (
     organization_id = public.current_user_organization_id()
     AND (
+        created_by = public.current_user_member_id()
+        OR public.is_org_admin_for(organization_id)
+    )
+);
+
+-- RLS Policies for organization_meeting_participants
+DROP POLICY IF EXISTS "Org members can view same-org meeting participants" ON public.organization_meeting_participants;
+DROP POLICY IF EXISTS "Org members can join same-org meetings" ON public.organization_meeting_participants;
+DROP POLICY IF EXISTS "Members can update own meeting participant state" ON public.organization_meeting_participants;
+DROP POLICY IF EXISTS "Members and admins can remove meeting participants" ON public.organization_meeting_participants;
+
+CREATE POLICY "Org members can view same-org meeting participants"
+ON public.organization_meeting_participants
         public.is_org_admin_for(organization_id)
         OR created_by = public.current_user_member_id()
         OR EXISTS (
@@ -1782,12 +1870,24 @@ USING (
     OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
 );
 
+CREATE POLICY "Org members can join same-org meetings"
+ON public.organization_meeting_participants
 CREATE POLICY "Team admins and org admins can insert team members"
 ON public.organization_team_members
 FOR INSERT
 TO authenticated
 WITH CHECK (
     organization_id = public.current_user_organization_id()
+    AND member_id = public.current_user_member_id()
+    AND EXISTS (
+        SELECT 1 FROM public.organization_meetings m
+        WHERE m.id = organization_meeting_participants.meeting_id
+          AND m.organization_id = organization_meeting_participants.organization_id
+    )
+);
+
+CREATE POLICY "Members can update own meeting participant state"
+ON public.organization_meeting_participants
     AND (
         public.is_org_admin_for(organization_id)
         OR EXISTS (
@@ -1812,6 +1912,8 @@ TO authenticated
 USING (
     organization_id = public.current_user_organization_id()
     AND (
+        member_id = public.current_user_member_id()
+        OR public.is_org_admin_for(organization_id)
         public.is_org_admin_for(organization_id)
         OR EXISTS (
             SELECT 1 FROM public.organization_team_members tm
@@ -1823,6 +1925,14 @@ USING (
 )
 WITH CHECK (
     organization_id = public.current_user_organization_id()
+    AND (
+        member_id = public.current_user_member_id()
+        OR public.is_org_admin_for(organization_id)
+    )
+);
+
+CREATE POLICY "Members and admins can remove meeting participants"
+ON public.organization_meeting_participants
 );
 
 CREATE POLICY "Team admins and org admins can delete team members"
@@ -1851,6 +1961,16 @@ FOR DELETE
 TO authenticated
 USING (
     organization_id = public.current_user_organization_id()
+    AND (
+        member_id = public.current_user_member_id()
+        OR public.is_org_admin_for(organization_id)
+    )
+);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.organization_meetings TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.organization_meeting_participants TO authenticated;
+
+-- Register Meeting tables in supabase_realtime publication
     AND type = 'group'
     AND lower(coalesce(name, '')) <> 'general'
     AND (
@@ -1921,6 +2041,8 @@ DECLARE
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
         FOREACH tbl IN ARRAY ARRAY[
+            'organization_meetings',
+            'organization_meeting_participants'
             'organization_teams',
             'organization_team_members',
             'chat_channel_members'
