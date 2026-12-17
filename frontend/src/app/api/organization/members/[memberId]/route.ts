@@ -6,6 +6,7 @@ import {
   verifyOrgSession,
 } from "@/lib/supabase/server";
 import { MemberStatus, OrganizationMember, UserRole } from "@/lib/supabase/types";
+import { enforceSeatLimitAvailable } from "@/lib/supabase/billing-server";
 
 // PATCH /api/organization/members/[memberId] - Org Admin: update member role or status
 export async function PATCH(
@@ -151,7 +152,21 @@ export async function PATCH(
           console.warn("[API PATCH member] Immediate session revocation warning:", revokeErr);
         }
       }
-    } else if (newStatus === "active" && targetMember.status === "deactivated") {
+    } else if (
+      (newStatus === "active" || newStatus === "invited") &&
+      targetMember.status === "deactivated"
+    ) {
+      // Enforce seat limit before reactivating a deactivated account
+      const seatCheck = await enforceSeatLimitAvailable(
+        db,
+        adminClient,
+        session.organizationId!,
+        session.organization
+      );
+      if (!seatCheck.allowed && seatCheck.errorResponse) {
+        return seatCheck.errorResponse;
+      }
+
       // Unban if reactivating
       let targetAuthUserId: string | null = targetMember.user_id || null;
       if (!targetAuthUserId && adminClient && targetMember.email) {

@@ -5,6 +5,8 @@ import {
   requireOrgApiContext,
   UUID_REGEX,
 } from "@/lib/supabase/org-api";
+import { CHAT_ATTACHMENTS_BUCKET } from "@/lib/supabase/chat-server";
+import { resolveChannelMentions } from "@/lib/supabase/chat-server";
 
 // PATCH /api/organization/chat/messages/[messageId] - Edit own message
 export async function PATCH(
@@ -62,10 +64,42 @@ export async function PATCH(
       );
     }
 
+    const [{ data: channelMembersData }, { data: orgMembersData }] =
+      await Promise.all([
+        ctx.db
+          .from("chat_channel_members")
+          .select("member_id")
+          .eq("channel_id", existing.channel_id),
+        ctx.db
+          .from("organization_members")
+          .select("id, display_name, email, status")
+          .eq("organization_id", ctx.organizationId)
+          .eq("status", "active"),
+      ]);
+
+    const activeById = new Map(
+      ((orgMembersData || []) as Array<{
+        id: string;
+        display_name?: string | null;
+        email: string;
+      }>).map((m) => [m.id, m])
+    );
+    const eligibleMembers = ((channelMembersData || []) as Array<{ member_id: string }>)
+      .map((r) => activeById.get(r.member_id))
+      .filter((m): m is NonNullable<typeof m> => Boolean(m));
+
+    const mentions = resolveChannelMentions(
+      content,
+      body.mentions,
+      eligibleMembers,
+      ctx.currentMember.id
+    );
+
     const { data: updated, error: updateErr } = await ctx.db
       .from("chat_messages")
       .update({
         content,
+        mentions,
         edited_at: new Date().toISOString(),
       })
       .eq("id", trimmedId)
@@ -129,6 +163,12 @@ export async function DELETE(
       .update({
         deleted_at: new Date().toISOString(),
         content: "",
+        attachment_url: null,
+        attachment_path: null,
+        attachment_name: null,
+        attachment_size: null,
+        attachment_type: null,
+        mentions: [],
       })
       .eq("id", trimmedId)
       .eq("organization_id", ctx.organizationId)
@@ -137,6 +177,14 @@ export async function DELETE(
 
     if (delErr) {
       return NextResponse.json({ error: delErr.message }, { status: 500 });
+    }
+
+    if (existing.attachment_path) {
+      const storageClient = ctx.adminClient ?? ctx.db;
+      await storageClient.storage
+        .from(CHAT_ATTACHMENTS_BUCKET)
+        .remove([existing.attachment_path])
+        .catch(() => null);
     }
 
     return NextResponse.json({ success: true, message: deletedMsg }, { status: 200 });

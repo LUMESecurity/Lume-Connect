@@ -117,9 +117,37 @@ export interface OrganizationTask {
 
 export type ChatChannelType = "group" | "direct";
 
+export interface OrganizationTeam {
+  id: string;
+  organization_id: string;
+  name: string;
+  description?: string | null;
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+  member_ids?: string[];
+  member_count?: number;
+  my_role?: "admin" | "member" | null;
+  members?: OrganizationTeamMember[];
+}
+
+export interface OrganizationTeamMember {
+  id: string;
+  team_id: string;
+  organization_id: string;
+  member_id: string;
+  role: "admin" | "member";
+  joined_at: string;
+  member?: Pick<
+    OrganizationMember,
+    "id" | "email" | "display_name" | "avatar_url" | "job_title" | "presence_status" | "status"
+  > | null;
+}
+
 export interface ChatChannel {
   id: string;
   organization_id: string;
+  team_id?: string | null;
   name?: string | null;
   description?: string | null;
   type: ChatChannelType;
@@ -129,7 +157,9 @@ export interface ChatChannel {
   updated_at: string;
   member_ids?: string[];
   member_count?: number;
+  my_role?: string | null;
   unread_count?: number;
+  unread_mention_count?: number;
   peer_member?: OrganizationMember | null;
   last_message_preview?: string | null;
   last_message_at?: string | null;
@@ -141,6 +171,10 @@ export interface ChatChannelMember {
   member_id: string;
   role: string;
   joined_at: string;
+  member?: Pick<
+    OrganizationMember,
+    "id" | "email" | "display_name" | "avatar_url" | "job_title" | "presence_status" | "status"
+  > | null;
 }
 
 export interface ChatReactionSummary {
@@ -155,7 +189,16 @@ export interface ChatReplyPreview {
   sender_id?: string | null;
   sender_name?: string | null;
   content: string;
+  attachment_name?: string | null;
   deleted_at?: string | null;
+}
+
+export interface ChatMessageAttachment {
+  attachment_url?: string | null;
+  attachment_path?: string | null;
+  attachment_name?: string | null;
+  attachment_size?: number | null;
+  attachment_type?: string | null;
 }
 
 export interface ChatMessage {
@@ -166,6 +209,12 @@ export interface ChatMessage {
   sender_name?: string | null;
   sender_avatar?: string | null;
   content: string;
+  attachment_url?: string | null;
+  attachment_path?: string | null;
+  attachment_name?: string | null;
+  attachment_size?: number | null;
+  attachment_type?: string | null;
+  mentions?: string[] | null;
   reply_to_id?: string | null;
   reply_to?: ChatReplyPreview | null;
   edited_at?: string | null;
@@ -319,6 +368,97 @@ export interface OrganizationMeeting {
     OrganizationMember,
     "id" | "email" | "display_name" | "avatar_url"
   > | null;
+   Subscription, Seat Licensing & Billing Types
+   ========================================================================= */
+
+export type SubscriptionPlanSlug = "starter" | "growth" | "enterprise";
+export type BillingCycle = "monthly" | "annual";
+export type SubscriptionStatus = "active" | "trialing" | "past_due" | "canceled";
+export type InvoiceStatus = "paid" | "open" | "void" | "uncollectible";
+
+export interface SubscriptionPlan {
+  id: string;
+  slug: SubscriptionPlanSlug;
+  name: string;
+  description?: string | null;
+  monthly_price_cents: number;
+  annual_price_cents: number;
+  seat_limit: number;
+  features: string[];
+  is_active: boolean;
+  sort_order: number;
+}
+
+export interface OrganizationSubscription {
+  id: string;
+  organization_id: string;
+  plan_id: string;
+  billing_cycle: BillingCycle;
+  status: SubscriptionStatus;
+  seat_limit: number;
+  current_period_start: string;
+  current_period_end: string;
+  billing_email?: string | null;
+  billing_address?: string | null;
+  tax_id?: string | null;
+  created_at: string;
+  updated_at: string;
+  plan?: SubscriptionPlan | null;
+}
+
+export interface OrganizationInvoice {
+  id: string;
+  organization_id: string;
+  subscription_id?: string | null;
+  invoice_number: string;
+  plan_name: string;
+  billing_cycle: BillingCycle;
+  amount_cents: number;
+  currency: string;
+  status: InvoiceStatus;
+  period_start: string;
+  period_end: string;
+  issued_at: string;
+  paid_at?: string | null;
+  billing_email?: string | null;
+  billing_address?: string | null;
+  tax_id?: string | null;
+  pdf_url?: string | null;
+  created_at: string;
+}
+
+export interface SeatUsageSummary {
+  active_count: number;
+  invited_count: number;
+  deactivated_count: number;
+  used_seats: number;
+  seat_limit: number;
+  available_seats: number;
+  is_limit_reached: boolean;
+   Ticket 1.12: Global Workspace Search & Discovery Types
+   ========================================================================= */
+
+export type GlobalSearchCategory =
+  | "all"
+  | "messages"
+  | "people"
+  | "teams"
+  | "channels"
+  | "files"
+  | "tasks"
+  | "meetings";
+
+export type GlobalSearchResultType = Exclude<GlobalSearchCategory, "all">;
+
+export interface GlobalSearchResult {
+  id: string;
+  type: GlobalSearchResultType;
+  title: string;
+  subtitle?: string | null;
+  snippet?: string | null;
+  href: string;
+  badge?: string | null;
+  timestamp?: string | null;
 }
 
 

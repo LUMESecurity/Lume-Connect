@@ -13,6 +13,10 @@ import {
   View,
 } from "react-native";
 import { PresenceStatus } from "./ProfileEditScreen";
+import {
+  MobileSubscriptionSummary,
+  SubscriptionSummaryCard,
+} from "../components/SubscriptionSummaryCard";
 
 export type MemberStatus = "active" | "invited" | "deactivated";
 export type UserRole = "org_admin" | "manager" | "member";
@@ -32,6 +36,8 @@ export interface DirectoryMember {
 interface MemberDirectoryScreenProps {
   initialMembers?: DirectoryMember[];
   currentUserId?: string;
+  currentUserRole?: UserRole;
+  subscriptionSummary?: MobileSubscriptionSummary;
   onUpdateRole?: (memberId: string, newRole: UserRole) => Promise<void>;
   onToggleStatus?: (memberId: string, newStatus: MemberStatus) => Promise<void>;
   onRemoveMember?: (memberId: string) => Promise<void>;
@@ -85,6 +91,8 @@ const DEFAULT_MEMBERS: DirectoryMember[] = [
 export const MemberDirectoryScreen: React.FC<MemberDirectoryScreenProps> = ({
   initialMembers = DEFAULT_MEMBERS,
   currentUserId = "m-1",
+  currentUserRole,
+  subscriptionSummary,
   onUpdateRole,
   onToggleStatus,
   onRemoveMember,
@@ -94,6 +102,24 @@ export const MemberDirectoryScreen: React.FC<MemberDirectoryScreenProps> = ({
   const [members, setMembers] = useState<DirectoryMember[]>(initialMembers);
   const [searchQuery, setSearchQuery] = useState("");
   const [loadingId, setLoadingId] = useState<string | null>(null);
+
+  const resolvedUserRole: UserRole =
+    currentUserRole ||
+    members.find((m) => m.id === currentUserId)?.role ||
+    "member";
+
+  const activeSeatCount = members.filter((m) => m.status === "active").length;
+  const invitedSeatCount = members.filter((m) => m.status === "invited").length;
+  const effectiveSubscriptionSummary: MobileSubscriptionSummary = subscriptionSummary || {
+    planName: "Starter",
+    billingCycle: "monthly",
+    status: "active",
+    renewalDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+    usedSeats: activeSeatCount + invitedSeatCount,
+    seatLimit: 10,
+    activeCount: activeSeatCount,
+    invitedCount: invitedSeatCount,
+  };
 
   // Role selector modal state
   const [selectedMemberForRole, setSelectedMemberForRole] = useState<DirectoryMember | null>(null);
@@ -260,6 +286,12 @@ export const MemberDirectoryScreen: React.FC<MemberDirectoryScreenProps> = ({
           style={styles.searchInput}
         />
       </View>
+
+      {/* Read-only Plan & Seat Summary Card (org_admin only) */}
+      <SubscriptionSummaryCard
+        userRole={resolvedUserRole}
+        summary={effectiveSubscriptionSummary}
+      />
 
       {/* Directory FlatList */}
       <FlatList

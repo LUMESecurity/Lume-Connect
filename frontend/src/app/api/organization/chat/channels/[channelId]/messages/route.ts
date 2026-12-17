@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextResponse } from "next/server";
 import {
   isMissingTableError,
@@ -8,12 +9,15 @@ import {
 import { createOrganizationNotifications } from "@/lib/supabase/notifications-server";
 import {
   aggregateReactionsByMessage,
+  buildChatAttachmentUrl,
   getMemberDisplayName,
   getMemberInitials,
+  isMissingAttachmentColumnError,
   RawReactionRow,
+  resolveChannelMentions,
   verifyChannelMembership,
 } from "@/lib/supabase/chat-server";
-import { ChatMessage, ChatReplyPreview } from "@/lib/supabase/types";
+import { ChatMessage, ChatMessageAttachment, ChatReplyPreview } from "@/lib/supabase/types";
 
 // GET /api/organization/chat/channels/[channelId]/messages
 export async function GET(
@@ -75,7 +79,7 @@ export async function GET(
     if (missingReplyIds.length > 0) {
       const { data: parentRows } = await ctx.db
         .from("chat_messages")
-        .select("id, sender_id, sender_name, content, deleted_at")
+        .select("id, sender_id, sender_name, content, attachment_name, deleted_at")
         .in("id", missingReplyIds)
         .eq("channel_id", trimmedId);
 
@@ -112,15 +116,27 @@ export async function GET(
             id: parent.id,
             sender_id: parent.sender_id,
             sender_name: parent.sender_name,
-            content: parent.deleted_at ? "This message was deleted" : parent.content,
+            content: parent.deleted_at
+              ? "This message was deleted"
+              : parent.content || (parent.attachment_name ? `📎 ${parent.attachment_name}` : ""),
+            attachment_name: parent.deleted_at ? null : parent.attachment_name || null,
             deleted_at: parent.deleted_at,
           };
         }
       }
 
+      const hasAttachment = !m.deleted_at && Boolean(m.attachment_path || m.attachment_url);
+
       return {
         ...m,
         content: m.deleted_at ? "" : m.content,
+        attachment_url: hasAttachment
+          ? m.attachment_url || (m.attachment_path ? buildChatAttachmentUrl(m.id) : null)
+          : null,
+        attachment_path: hasAttachment ? m.attachment_path || null : null,
+        attachment_name: hasAttachment ? m.attachment_name || null : null,
+        attachment_size: hasAttachment ? m.attachment_size ?? null : null,
+        attachment_type: hasAttachment ? m.attachment_type || null : null,
         reply_to: replyPreview,
         reactions: reactionsByMsg[m.id] || [],
       };
@@ -171,9 +187,41 @@ export async function POST(
         ? body.replyToId.trim()
         : null;
 
-    if (!content) {
+    let attachment: ChatMessageAttachment | null = null;
+    if (body.attachment && typeof body.attachment === "object") {
+      const rawAtt = body.attachment as Record<string, unknown>;
+      const attPath =
+        typeof rawAtt.attachment_path === "string" ? rawAtt.attachment_path.trim() : "";
+      const attName =
+        typeof rawAtt.attachment_name === "string" ? rawAtt.attachment_name.trim() : "";
+      const attSize =
+        typeof rawAtt.attachment_size === "number" && Number.isFinite(rawAtt.attachment_size)
+          ? rawAtt.attachment_size
+          : null;
+      const attType =
+        typeof rawAtt.attachment_type === "string" && rawAtt.attachment_type.trim()
+          ? rawAtt.attachment_type.trim()
+          : "application/octet-stream";
+
+      const expectedPrefix = `${ctx.organizationId}/${trimmedId}/`;
+      if (!attPath || !attPath.startsWith(expectedPrefix) || !attName) {
+        return NextResponse.json(
+          { error: "Invalid attachment metadata for this channel." },
+          { status: 400 }
+        );
+      }
+
+      attachment = {
+        attachment_path: attPath,
+        attachment_name: attName.slice(0, 255),
+        attachment_size: attSize,
+        attachment_type: attType,
+      };
+    }
+
+    if (!content && !attachment) {
       return NextResponse.json(
-        { error: "Message content cannot be empty." },
+        { error: "Message content or an attachment is required." },
         { status: 400 }
       );
     }
@@ -182,7 +230,7 @@ export async function POST(
     if (replyToId) {
       const { data: parentMsg } = await ctx.db
         .from("chat_messages")
-        .select("id, sender_id, sender_name, content, deleted_at")
+        .select("id, sender_id, sender_name, content, attachment_name, deleted_at")
         .eq("id", replyToId)
         .eq("channel_id", trimmedId)
         .eq("organization_id", ctx.organizationId)
@@ -199,18 +247,79 @@ export async function POST(
         id: parentMsg.id,
         sender_id: parentMsg.sender_id,
         sender_name: parentMsg.sender_name,
-        content: parentMsg.deleted_at ? "This message was deleted" : parentMsg.content,
+        content: parentMsg.deleted_at
+          ? "This message was deleted"
+          : parentMsg.content || (parentMsg.attachment_name ? `📎 ${parentMsg.attachment_name}` : ""),
+        attachment_name: parentMsg.deleted_at ? null : parentMsg.attachment_name || null,
         deleted_at: parentMsg.deleted_at,
       };
     }
+
+    // Fetch active channel recipients for mention validation and notifications
+    const [{ data: channelMembersData }, { data: orgMembersData }] =
+      await Promise.all([
+        ctx.db
+          .from("chat_channel_members")
+          .select("member_id")
+          .eq("channel_id", trimmedId),
+        ctx.db
+          .from("organization_members")
+          .select("id, display_name, email, status")
+          .eq("organization_id", ctx.organizationId)
+          .eq("status", "active"),
+      ]);
+
+    const activeOrgMembers = (orgMembersData || []) as Array<{
+      id: string;
+      display_name?: string | null;
+      email: string;
+      status: string;
+    }>;
+    const activeById = new Map(activeOrgMembers.map((m) => [m.id, m]));
+
+    const recipientMembers = ((channelMembersData || []) as Array<{ member_id: string }>)
+      .map((row) => activeById.get(row.member_id))
+      .filter(
+        (m): m is NonNullable<typeof m> =>
+          Boolean(m && m.id !== ctx.currentMember.id)
+      );
+
+    const mentionedIds = resolveChannelMentions(
+      content,
+      body.mentions,
+      recipientMembers,
+      ctx.currentMember.id
+    );
 
     const senderName = getMemberDisplayName(ctx.currentMember);
     const senderAvatar =
       ctx.currentMember.avatar_url || getMemberInitials(senderName);
     const now = new Date().toISOString();
+    const messageId = crypto.randomUUID();
+
+    const insertPayload: Record<string, unknown> = {
+      id: messageId,
+      channel_id: trimmedId,
+      organization_id: ctx.organizationId,
+      sender_id: ctx.currentMember.id,
+      sender_name: senderName,
+      sender_avatar: senderAvatar,
+      content,
+      reply_to_id: replyToId,
+      created_at: now,
+    };
+
+    if (attachment) {
+      insertPayload.attachment_url = buildChatAttachmentUrl(messageId);
+      insertPayload.attachment_path = attachment.attachment_path;
+      insertPayload.attachment_name = attachment.attachment_name;
+      insertPayload.attachment_size = attachment.attachment_size;
+      insertPayload.attachment_type = attachment.attachment_type;
+    }
 
     const { data: insertedMsg, error: insertErr } = await ctx.db
       .from("chat_messages")
+      .insert(insertPayload)
       .insert({
         channel_id: trimmedId,
         organization_id: ctx.organizationId,
@@ -218,6 +327,7 @@ export async function POST(
         sender_name: senderName,
         sender_avatar: senderAvatar,
         content,
+        mentions: mentionedIds,
         reply_to_id: replyToId,
         created_at: now,
       })
@@ -227,6 +337,16 @@ export async function POST(
     if (insertErr) {
       if (isMissingTableError(insertErr)) {
         return missingTableResponse("chat_messages");
+      }
+      if (isMissingAttachmentColumnError(insertErr)) {
+        return NextResponse.json(
+          {
+            error:
+              "Chat attachment columns are not initialized yet. Run the latest supabase/schema.sql in your Supabase SQL Editor.",
+            tableMissing: true,
+          },
+          { status: 503 }
+        );
       }
       return NextResponse.json({ error: insertErr.message }, { status: 500 });
     }
@@ -250,83 +370,21 @@ export async function POST(
 
     // Dispatch @mention and new-message notifications to active channel recipients
     try {
-      const [{ data: channelMembersData }, { data: orgMembersData }] =
-        await Promise.all([
-          ctx.db
-            .from("chat_channel_members")
-            .select("member_id")
-            .eq("channel_id", trimmedId),
-          ctx.db
-            .from("organization_members")
-            .select("id, display_name, email, status")
-            .eq("organization_id", ctx.organizationId)
-            .eq("status", "active"),
-        ]);
-
-      const activeOrgMembers = (orgMembersData || []) as Array<{
-        id: string;
-        display_name?: string | null;
-        email: string;
-        status: string;
-      }>;
-      const activeById = new Map(activeOrgMembers.map((m) => [m.id, m]));
-
-      const recipientMembers = ((channelMembersData || []) as Array<{ member_id: string }>)
-        .map((row) => activeById.get(row.member_id))
-        .filter(
-          (m): m is NonNullable<typeof m> =>
-            Boolean(m && m.id !== ctx.currentMember.id)
-        );
-
       if (recipientMembers.length > 0) {
-        const escapeRegex = (val: string) =>
-          val.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-        const matchesMention = (
-          text: string,
-          member: { display_name?: string | null; email: string }
-        ): boolean => {
-          const candidates = new Set<string>();
-          const fullName = member.display_name?.trim();
-          if (fullName) {
-            candidates.add(fullName);
-            const firstName = fullName.split(/\s+/)[0];
-            if (firstName && firstName.length >= 2) {
-              candidates.add(firstName);
-            }
-          }
-          const emailPrefix = member.email?.split("@")[0]?.trim();
-          if (emailPrefix && emailPrefix.length >= 2) {
-            candidates.add(emailPrefix);
-          }
-
-          for (const candidate of candidates) {
-            const pattern = new RegExp(
-              `(?:^|[\\s(])@${escapeRegex(candidate)}(?=$|[\\s.,!?;:)'"\\]])`,
-              "i"
-            );
-            if (pattern.test(text)) {
-              return true;
-            }
-          }
-          return false;
-        };
-
-        const mentionedIds: string[] = [];
-        const regularIds: string[] = [];
-
-        for (const member of recipientMembers) {
-          if (matchesMention(content, member)) {
-            mentionedIds.push(member.id);
-          } else {
-            regularIds.push(member.id);
-          }
-        }
+        const mentionedSet = new Set(mentionedIds);
+        const regularIds = recipientMembers
+          .filter((m) => !mentionedSet.has(m.id))
+          .map((m) => m.id);
 
         const isDirect = channel.type === "direct";
         const channelLabel = channel.name?.trim() || "channel";
+        const rawPreviewText =
+          content ||
+          (attachment?.attachment_name ? `📎 Sent file: ${attachment.attachment_name}` : "");
         const preview =
-          content.length > 160 ? `${content.slice(0, 157)}...` : content;
+          rawPreviewText.length > 160
+            ? `${rawPreviewText.slice(0, 157)}...`
+            : rawPreviewText;
         const linkUrl = `/organization/chat?channelId=${trimmedId}`;
 
         await Promise.all([
