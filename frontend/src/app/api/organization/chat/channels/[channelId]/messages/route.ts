@@ -305,6 +305,7 @@ export async function POST(
       sender_name: senderName,
       sender_avatar: senderAvatar,
       content,
+      mentions: mentionedIds,
       reply_to_id: replyToId,
       created_at: now,
     };
@@ -320,24 +321,10 @@ export async function POST(
     const { data: insertedMsg, error: insertErr } = await ctx.db
       .from("chat_messages")
       .insert(insertPayload)
-      .insert({
-        channel_id: trimmedId,
-        organization_id: ctx.organizationId,
-        sender_id: ctx.currentMember.id,
-        sender_name: senderName,
-        sender_avatar: senderAvatar,
-        content,
-        mentions: mentionedIds,
-        reply_to_id: replyToId,
-        created_at: now,
-      })
       .select("*")
       .single();
 
     if (insertErr) {
-      if (isMissingTableError(insertErr)) {
-        return missingTableResponse("chat_messages");
-      }
       if (isMissingAttachmentColumnError(insertErr)) {
         return NextResponse.json(
           {
@@ -347,6 +334,9 @@ export async function POST(
           },
           { status: 503 }
         );
+      }
+      if (isMissingTableError(insertErr)) {
+        return missingTableResponse("chat_messages");
       }
       return NextResponse.json({ error: insertErr.message }, { status: 500 });
     }

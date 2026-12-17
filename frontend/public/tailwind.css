@@ -45,7 +45,6 @@
     --color-blue-500: oklch(62.3% 0.214 259.815);
     --color-blue-700: oklch(48.8% 0.243 264.376);
     --color-blue-800: oklch(42.4% 0.199 265.638);
-    --color-blue-700: oklch(48.8% 0.243 264.376);
     --color-blue-950: oklch(28.2% 0.091 267.935);
     --color-indigo-50: oklch(96.2% 0.018 272.314);
     --color-indigo-200: oklch(87% 0.065 274.039);
@@ -633,13 +632,11 @@
   .max-h-52 {
     max-height: calc(var(--spacing) * 52);
   }
-  .max-h-80 {
-    max-height: calc(var(--spacing) * 80);
-  .max-h-\[80vh\] {
-    max-height: 80vh;
-  }
   .max-h-\[70vh\] {
     max-height: 70vh;
+  }
+  .max-h-\[80vh\] {
+    max-height: 80vh;
   }
   .max-h-\[88vh\] {
     max-height: 88vh;
@@ -671,10 +668,11 @@
   .min-h-\[260px\] {
     min-height: 260px;
   }
-  .min-h-\[460px\] {
-    min-height: 460px;
   .min-h-\[280px\] {
     min-height: 280px;
+  }
+  .min-h-\[460px\] {
+    min-height: 460px;
   }
   .min-h-full {
     min-height: 100%;
@@ -2847,6 +2845,9 @@
     .lg\:justify-between {
       justify-content: space-between;
     }
+    .lg\:self-auto {
+      align-self: auto;
+    }
     .lg\:border-t-0 {
       border-top-style: var(--tw-border-style);
       border-top-width: 0px;
@@ -2854,8 +2855,6 @@
     .lg\:border-l {
       border-left-style: var(--tw-border-style);
       border-left-width: 1px;
-    .lg\:self-auto {
-      align-self: auto;
     }
     .lg\:px-8 {
       padding-inline: calc(var(--spacing) * 8);
@@ -3011,6 +3010,7 @@
   }
   .dark\:bg-\[\#0F172A\]:where(.dark, .dark *) {
     background-color: #0F172A;
+  }
   .dark\:bg-\[\#0F172A\]\/90:where(.dark, .dark *) {
     background-color: color-mix(in oklab, #0F172A 90%, transparent);
   }

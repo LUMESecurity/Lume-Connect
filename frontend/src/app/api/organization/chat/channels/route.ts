@@ -160,7 +160,6 @@ export async function GET(request: Request) {
     const [
       { data: membershipsData, error: memListErr },
       { data: receiptsData },
-      { data: recentMessagesInitial, error: recentMsgErr },
       messagesQueryRes,
     ] = await Promise.all([
       ctx.db
@@ -174,40 +173,35 @@ export async function GET(request: Request) {
         .in("channel_id", channelIds),
       ctx.db
         .from("chat_messages")
-        .select("id, channel_id, sender_id, content, attachment_name, deleted_at, created_at")
-        .select("id, channel_id, sender_id, content, mentions, deleted_at, created_at")
+        .select("id, channel_id, sender_id, content, attachment_name, mentions, deleted_at, created_at")
         .in("channel_id", channelIds)
         .order("created_at", { ascending: false })
         .limit(500),
     ]);
 
-    let recentMessagesData: Array<{
     let recentMessagesData = messagesQueryRes.data as Array<{
       id: string;
       channel_id: string;
       sender_id?: string | null;
       content: string;
       attachment_name?: string | null;
-      deleted_at?: string | null;
-      created_at: string;
-    }> | null = recentMessagesInitial;
-
-    if (recentMsgErr && isMissingAttachmentColumnError(recentMsgErr)) {
-      const { data: fallbackMsgs } = await ctx.db
       mentions?: string[] | null;
       deleted_at?: string | null;
       created_at: string;
     }> | null;
 
-    if (messagesQueryRes.error && isMissingTableError(messagesQueryRes.error)) {
-      // Fallback when mentions column has not been migrated yet
+    if (
+      messagesQueryRes.error &&
+      (isMissingAttachmentColumnError(messagesQueryRes.error) ||
+        isMissingTableError(messagesQueryRes.error))
+    ) {
+      // Fallback when attachment_name or mentions columns have not been migrated yet
       const fallbackMsgs = await ctx.db
         .from("chat_messages")
         .select("id, channel_id, sender_id, content, deleted_at, created_at")
         .in("channel_id", channelIds)
         .order("created_at", { ascending: false })
         .limit(500);
-      recentMessagesData = fallbackMsgs;
       recentMessagesData = (fallbackMsgs.data || []) as typeof recentMessagesData;
     }
 

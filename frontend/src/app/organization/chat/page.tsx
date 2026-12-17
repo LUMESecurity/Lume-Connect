@@ -1937,14 +1937,6 @@ function OrganizationChatContent() {
           {activeChannel ? (
             <>
               <div className="flex items-center gap-3 min-w-0">
-              <button
-                type="button"
-                onClick={() => setMobileShowThread(false)}
-                className="md:hidden p-1.5 rounded-lg border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
-                aria-label="Back to channels"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
                 <button
                   type="button"
                   onClick={() => setMobileShowThread(false)}
@@ -2019,35 +2011,36 @@ function OrganizationChatContent() {
                 )}
               </div>
 
-              {activeChannel.type === "group" && (
+              <div className="flex items-center gap-2 flex-shrink-0">
+                {activeChannel.type === "group" && (
+                  <button
+                    type="button"
+                    onClick={() => setManageChannelOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[#D9B68F] transition-colors cursor-pointer flex-shrink-0"
+                    title="Manage channel members & settings"
+                  >
+                    <Users className="w-3.5 h-3.5 text-[#243354] dark:text-[#D9B68F]" />
+                    <span className="hidden sm:inline">Manage</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => setManageChannelOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[#D9B68F] transition-colors cursor-pointer flex-shrink-0"
-                  title="Manage channel members & settings"
+                  disabled={startingCall}
+                  onClick={() => void handleStartVideoCall()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#243354] hover:bg-[#1B2742] text-[#D9B68F] dark:bg-[#D9B68F] dark:hover:bg-[#c59b6d] dark:text-[#0F172A] shadow-2xs transition-colors cursor-pointer disabled:opacity-50 flex-shrink-0"
+                  title="Start a Jitsi video call in this conversation"
                 >
-                  <Users className="w-3.5 h-3.5 text-[#243354] dark:text-[#D9B68F]" />
-                  <span className="hidden sm:inline">Manage</span>
+                  {startingCall ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Video className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {startingCall ? "Starting..." : "Start Video Call"}
+                  </span>
                 </button>
-              )}
               </div>
-
-              <button
-                type="button"
-                disabled={startingCall}
-                onClick={() => void handleStartVideoCall()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#243354] hover:bg-[#1B2742] text-[#D9B68F] dark:bg-[#D9B68F] dark:hover:bg-[#c59b6d] dark:text-[#0F172A] shadow-2xs transition-colors cursor-pointer disabled:opacity-50 flex-shrink-0"
-                title="Start a Jitsi video call in this conversation"
-              >
-                {startingCall ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Video className="w-3.5 h-3.5" />
-                )}
-                <span className="hidden sm:inline">
-                  {startingCall ? "Starting..." : "Start Video Call"}
-                </span>
-              </button>
             </>
           ) : (
             <div className="text-xs text-[#64748B] dark:text-[#CBD5E1]">
@@ -2185,42 +2178,35 @@ function OrganizationChatContent() {
                         <>
                           {msg.content && (
                             <div className="text-xs sm:text-[13px] text-[var(--text-primary)] whitespace-pre-wrap break-words leading-relaxed">
-                              {msg.content}
+                              {renderMessageWithMentions(
+                                msg.content,
+                                enrichedTeammates,
+                                currentMember?.id
+                              )}
                               {msg.edited_at && (
                                 <span className="ml-1.5 text-[10px] text-[#94A3B8]">
                                   (edited)
                                 </span>
                               )}
+                              {(() => {
+                                const meetMatch = msg.content.match(
+                                  /\/organization\/meet\?meetingId=[a-zA-Z0-9-]+(?:&autoJoin=1)?/
+                                );
+                                if (!meetMatch) return null;
+                                return (
+                                  <div className="mt-2">
+                                    <Link
+                                      href={meetMatch[0]}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#0057FF] hover:bg-[#0046CC] text-white shadow-2xs transition-colors"
+                                    >
+                                      <Video className="w-3.5 h-3.5" />
+                                      <span>Join Video Call</span>
+                                    </Link>
+                                  </div>
+                                );
+                              })()}
                             </div>
-                        <div className="text-xs sm:text-[13px] text-[var(--text-primary)] whitespace-pre-wrap break-words leading-relaxed">
-                          {renderMessageWithMentions(
-                            msg.content,
-                            enrichedTeammates,
-                            currentMember?.id
                           )}
-                          {msg.edited_at && (
-                            <span className="ml-1.5 text-[10px] text-[#94A3B8]">
-                              (edited)
-                            </span>
-                          )}
-                          {(() => {
-                            const meetMatch = msg.content.match(
-                              /\/organization\/meet\?meetingId=[a-zA-Z0-9-]+(?:&autoJoin=1)?/
-                            );
-                            if (!meetMatch) return null;
-                            return (
-                              <div className="mt-2">
-                                <Link
-                                  href={meetMatch[0]}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#0057FF] hover:bg-[#0046CC] text-white shadow-2xs transition-colors"
-                                >
-                                  <Video className="w-3.5 h-3.5" />
-                                  <span>Join Video Call</span>
-                                </Link>
-                              </div>
-                            );
-                          })()}
-                        </div>
 
                           {/* File Attachment Card & Inline Image Thumbnail */}
                           {(msg.attachment_name || msg.attachment_url || msg.attachment_path) && (
@@ -2497,83 +2483,6 @@ function OrganizationChatContent() {
               </div>
             )}
 
-            <div className="bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus-within:border-[#D9B68F] rounded-2xl p-2 space-y-2">
-              {/* Pending Attachment Chip */}
-              {pendingFile && !editingMessage && (
-                <div className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-8 h-8 rounded-lg bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center flex-shrink-0">
-                      {getAttachmentKind(pendingFile.type, pendingFile.name) === "image" ? (
-                        <ImageIcon className="w-4 h-4" />
-                      ) : getAttachmentKind(pendingFile.type, pendingFile.name) === "pdf" ||
-                        getAttachmentKind(pendingFile.type, pendingFile.name) === "text" ? (
-                        <FileText className="w-4 h-4" />
-                      ) : (
-                        <FileIcon className="w-4 h-4" />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-[var(--text-primary)] truncate">
-                        {pendingFile.name}
-                      </p>
-                      <p className="text-[10px] text-[#64748B] dark:text-[#94A3B8]">
-                        {formatFileSize(pendingFile.size)}
-                        {uploadingFile ? " • Uploading..." : " • Ready to send"}
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={sending || uploadingFile}
-                    onClick={() => {
-                      setPendingFile(null);
-                      if (fileInputRef.current) fileInputRef.current.value = "";
-                    }}
-                    className="p-1 rounded-lg text-[#64748B] hover:text-red-600 hover:bg-red-50 dark:text-[#CBD5E1] dark:hover:text-red-400 dark:hover:bg-red-950/40 cursor-pointer disabled:opacity-40"
-                    aria-label="Remove attachment"
-                    title="Remove attachment"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-
-              <div className="flex items-end gap-2">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  className="hidden"
-                  onChange={(e) => {
-                    const selected = e.target.files?.[0];
-                    handleSelectAttachmentFile(selected);
-                  }}
-                />
-
-                <button
-                  type="button"
-                  disabled={Boolean(editingMessage) || sending || uploadingFile}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="p-2 rounded-xl text-[#475569] hover:text-[#243354] hover:bg-[#F5EBE0]/70 dark:text-[#CBD5E1] dark:hover:text-[#D9B68F] dark:hover:bg-[#243354] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
-                  aria-label="Attach file"
-                  title={
-                    editingMessage
-                      ? "Finish editing before attaching a file"
-                      : "Attach file (up to 25MB) or drag & drop"
-                  }
-                >
-                  <Paperclip className="w-4 h-4" />
-                </button>
-
-                <textarea
-                  ref={textareaRef}
-                  rows={1}
-                  value={composerText}
-                  onChange={(e) => {
-                    setComposerText(e.target.value);
-                    emitTyping(e.target.value.trim().length > 0);
-                  }}
-                  onKeyDown={(e) => {
             <div className="relative">
               {/* @Mention Autocomplete Dropdown */}
               {mentionMenu.open && mentionCandidates.length > 0 && (
@@ -2624,105 +2533,163 @@ function OrganizationChatContent() {
                 </div>
               )}
 
-              <div className="flex items-end gap-2 bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus-within:border-[#D9B68F] rounded-2xl p-2">
-                <textarea
-                  ref={textareaRef}
-                  rows={1}
-                  value={composerText}
-                  onChange={(e) =>
-                    handleComposerChange(
-                      e.target.value,
-                      e.target.selectionStart
-                    )
-                  }
-                  onKeyDown={(e) => {
-                    if (mentionMenu.open && mentionCandidates.length > 0) {
-                      if (e.key === "ArrowDown") {
-                        e.preventDefault();
-                        setMentionMenu((prev) => ({
-                          ...prev,
-                          activeIndex:
-                            (prev.activeIndex + 1) % mentionCandidates.length,
-                        }));
-                        return;
-                      }
-                      if (e.key === "ArrowUp") {
-                        e.preventDefault();
-                        setMentionMenu((prev) => ({
-                          ...prev,
-                          activeIndex:
-                            (prev.activeIndex - 1 + mentionCandidates.length) %
-                            mentionCandidates.length,
-                        }));
-                        return;
-                      }
-                      if (e.key === "Enter" || e.key === "Tab") {
-                        e.preventDefault();
-                        const chosen =
-                          mentionCandidates[mentionMenu.activeIndex] ||
-                          mentionCandidates[0];
-                        if (chosen) insertMention(chosen);
-                        return;
-                      }
-                      if (e.key === "Escape") {
-                        e.preventDefault();
-                        setMentionMenu((prev) => ({ ...prev, open: false }));
-                        return;
-                      }
-                    }
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      void handleSendOrEdit();
-                    }
-                  }}
-                  placeholder={
-                    activeChannel.type === "group"
-                      ? `Message #${activeChannel.name}... (or drop a file)`
-                      : `Message ${
-                          activePeer?.display_name || "teammate"
-                        }... (or drop a file)`
-                  }
-                  className="flex-1 bg-transparent px-1 py-1.5 text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[#94A3B8] focus:outline-none resize-none max-h-36"
-                />
+              <div className="bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus-within:border-[#D9B68F] rounded-2xl p-2 space-y-2">
+                {/* Pending Attachment Chip */}
+                {pendingFile && !editingMessage && (
+                  <div className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-[#F5EBE0] text-[#243354] dark:bg-[#243354] dark:text-[#D9B68F] flex items-center justify-center flex-shrink-0">
+                        {getAttachmentKind(pendingFile.type, pendingFile.name) === "image" ? (
+                          <ImageIcon className="w-4 h-4" />
+                        ) : getAttachmentKind(pendingFile.type, pendingFile.name) === "pdf" ||
+                          getAttachmentKind(pendingFile.type, pendingFile.name) === "text" ? (
+                          <FileText className="w-4 h-4" />
+                        ) : (
+                          <FileIcon className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[var(--text-primary)] truncate">
+                          {pendingFile.name}
+                        </p>
+                        <p className="text-[10px] text-[#64748B] dark:text-[#94A3B8]">
+                          {formatFileSize(pendingFile.size)}
+                          {uploadingFile ? " • Uploading..." : " • Ready to send"}
+                        </p>
+                      </div>
+                    </div>
 
-                <button
-                  type="button"
-                  disabled={
-                    editingMessage
-                      ? !composerText.trim() || sending
-                      : (!composerText.trim() && !pendingFile) || sending || uploadingFile
-                  }
-                      ? `Message #${activeChannel.name}... (Type @ to mention, Enter to send)`
-                      : `Message ${
-                          activePeer?.display_name || "teammate"
-                        }... (Type @ to mention, Enter to send)`
-                  }
-                  className="flex-1 bg-transparent px-2 py-1.5 text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[#94A3B8] focus:outline-none resize-none max-h-36"
-                />
-                <button
-                  type="button"
-                  disabled={!composerText.trim() || sending}
-                  onClick={() => void handleSendOrEdit()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#243354] hover:bg-[#1B2742] text-[#D9B68F] dark:bg-[#D9B68F] dark:hover:bg-[#c59b6d] dark:text-[#0F172A] font-bold text-xs disabled:opacity-40 transition-colors cursor-pointer flex-shrink-0"
-                  title={editingMessage ? "Save edit" : "Send message"}
-                >
-                  {sending || uploadingFile ? (
-                  {sending ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : editingMessage ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <Send className="w-3.5 h-3.5" />
-                  )}
-                  <span className="hidden sm:inline">
-                    {uploadingFile
-                      ? "Uploading..."
-                      : editingMessage
-                      ? "Save"
-                      : "Send"}
-                    {editingMessage ? "Save" : "Send"}
-                  </span>
-                </button>
+                    <button
+                      type="button"
+                      disabled={sending || uploadingFile}
+                      onClick={() => {
+                        setPendingFile(null);
+                        if (fileInputRef.current) fileInputRef.current.value = "";
+                      }}
+                      className="p-1 rounded-lg text-[#64748B] hover:text-red-600 hover:bg-red-50 dark:text-[#CBD5E1] dark:hover:text-red-400 dark:hover:bg-red-950/40 cursor-pointer disabled:opacity-40"
+                      aria-label="Remove attachment"
+                      title="Remove attachment"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex items-end gap-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    className="hidden"
+                    onChange={(e) => {
+                      const selected = e.target.files?.[0];
+                      handleSelectAttachmentFile(selected);
+                    }}
+                  />
+
+                  <button
+                    type="button"
+                    disabled={Boolean(editingMessage) || sending || uploadingFile}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="p-2 rounded-xl text-[#475569] hover:text-[#243354] hover:bg-[#F5EBE0]/70 dark:text-[#CBD5E1] dark:hover:text-[#D9B68F] dark:hover:bg-[#243354] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
+                    aria-label="Attach file"
+                    title={
+                      editingMessage
+                        ? "Finish editing before attaching a file"
+                        : "Attach file (up to 25MB) or drag & drop"
+                    }
+                  >
+                    <Paperclip className="w-4 h-4" />
+                  </button>
+
+                  <textarea
+                    ref={textareaRef}
+                    rows={1}
+                    value={composerText}
+                    onChange={(e) =>
+                      handleComposerChange(
+                        e.target.value,
+                        e.target.selectionStart
+                      )
+                    }
+                    onKeyDown={(e) => {
+                      if (mentionMenu.open && mentionCandidates.length > 0) {
+                        if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          setMentionMenu((prev) => ({
+                            ...prev,
+                            activeIndex:
+                              (prev.activeIndex + 1) % mentionCandidates.length,
+                          }));
+                          return;
+                        }
+                        if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          setMentionMenu((prev) => ({
+                            ...prev,
+                            activeIndex:
+                              (prev.activeIndex - 1 + mentionCandidates.length) %
+                              mentionCandidates.length,
+                          }));
+                          return;
+                        }
+                        if (e.key === "Enter" || e.key === "Tab") {
+                          e.preventDefault();
+                          const chosen =
+                            mentionCandidates[mentionMenu.activeIndex] ||
+                            mentionCandidates[0];
+                          if (chosen) insertMention(chosen);
+                          return;
+                        }
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          setMentionMenu((prev) => ({ ...prev, open: false }));
+                          return;
+                        }
+                      }
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleSendOrEdit();
+                      }
+                    }}
+                    placeholder={
+                      activeChannel.type === "group"
+                        ? `Message #${activeChannel.name}... (Type @ to mention or drop a file)`
+                        : `Message ${
+                            activePeer?.display_name || "teammate"
+                          }... (Type @ to mention or drop a file)`
+                    }
+                    className="flex-1 bg-transparent px-1 py-1.5 text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[#94A3B8] focus:outline-none resize-none max-h-36"
+                  />
+
+                  <button
+                    type="button"
+                    disabled={
+                      editingMessage
+                        ? !composerText.trim() || sending
+                        : (!composerText.trim() && !pendingFile) ||
+                          sending ||
+                          uploadingFile
+                    }
+                    onClick={() => void handleSendOrEdit()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#243354] hover:bg-[#1B2742] text-[#D9B68F] dark:bg-[#D9B68F] dark:hover:bg-[#c59b6d] dark:text-[#0F172A] font-bold text-xs disabled:opacity-40 transition-colors cursor-pointer flex-shrink-0"
+                    title={editingMessage ? "Save edit" : "Send message"}
+                  >
+                    {sending || uploadingFile ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : editingMessage ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {uploadingFile
+                        ? "Uploading..."
+                        : editingMessage
+                        ? "Save"
+                        : "Send"}
+                    </span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
