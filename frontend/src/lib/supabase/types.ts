@@ -368,6 +368,9 @@ export interface OrganizationMeeting {
     OrganizationMember,
     "id" | "email" | "display_name" | "avatar_url"
   > | null;
+}
+
+/* =========================================================================
    Subscription, Seat Licensing & Billing Types
    ========================================================================= */
 
@@ -435,6 +438,9 @@ export interface SeatUsageSummary {
   seat_limit: number;
   available_seats: number;
   is_limit_reached: boolean;
+}
+
+/* =========================================================================
    Ticket 1.12: Global Workspace Search & Discovery Types
    ========================================================================= */
 

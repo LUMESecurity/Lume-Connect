@@ -646,6 +646,7 @@ ALTER TABLE public.chat_messages
     ALTER COLUMN content SET DEFAULT '';
 
 ALTER TABLE public.chat_messages
+    ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE,
     ADD COLUMN IF NOT EXISTS attachment_url TEXT,
     ADD COLUMN IF NOT EXISTS attachment_path TEXT,
     ADD COLUMN IF NOT EXISTS attachment_name TEXT,
@@ -653,7 +654,6 @@ ALTER TABLE public.chat_messages
     ADD COLUMN IF NOT EXISTS attachment_type TEXT;
 
 ALTER TABLE public.chat_messages REPLICA IDENTITY FULL;
-    ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE;
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_channel_created
     ON public.chat_messages(channel_id, created_at ASC);
@@ -1390,25 +1390,6 @@ END
 $$;
 
 -- =========================================================
--- 10. Instant Video Calls & Scheduled Jitsi Meetings
--- =========================================================
-
--- 10.1 Organization Meetings
-CREATE TABLE IF NOT EXISTS public.organization_meetings (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
-    event_id UUID NULL REFERENCES public.organization_events(id) ON DELETE SET NULL,
-    channel_id UUID NULL REFERENCES public.chat_channels(id) ON DELETE SET NULL,
-    title TEXT NOT NULL,
-    room_name TEXT NOT NULL UNIQUE,
-    meeting_url TEXT NOT NULL,
-    meeting_type TEXT NOT NULL DEFAULT 'instant'
-        CHECK (meeting_type IN ('instant', 'scheduled')),
-    status TEXT NOT NULL DEFAULT 'live'
-        CHECK (status IN ('scheduled', 'live', 'ended')),
-    created_by UUID NULL REFERENCES public.organization_members(id) ON DELETE SET NULL,
-    started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
-    ended_at TIMESTAMP WITH TIME ZONE NULL,
 -- 10. Subscription Plans, Organization Subscriptions & Invoices
 -- =========================================================
 
@@ -1424,16 +1405,6 @@ CREATE TABLE IF NOT EXISTS public.subscription_plans (
     features JSONB NOT NULL DEFAULT '[]'::jsonb,
     is_active BOOLEAN NOT NULL DEFAULT true,
     sort_order INTEGER NOT NULL DEFAULT 0,
--- 10. Ticket 1.7: Teams, Channel Member Management & @Mentions
--- =========================================================
-
--- 10.1 Organization Teams
-CREATE TABLE IF NOT EXISTS public.organization_teams (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
-    name TEXT NOT NULL,
-    description TEXT,
-    created_by UUID REFERENCES public.organization_members(id) ON DELETE SET NULL,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now())
 );
@@ -1514,46 +1485,6 @@ CREATE TABLE IF NOT EXISTS public.organization_subscriptions (
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
-CREATE INDEX IF NOT EXISTS idx_organization_meetings_org_status_started
-    ON public.organization_meetings(organization_id, status, started_at DESC);
-CREATE INDEX IF NOT EXISTS idx_organization_meetings_event_id
-    ON public.organization_meetings(event_id);
-CREATE INDEX IF NOT EXISTS idx_organization_meetings_channel_id
-    ON public.organization_meetings(channel_id);
-
-ALTER TABLE public.organization_meetings ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.organization_meetings REPLICA IDENTITY FULL;
-
--- 10.2 Organization Meeting Participants
-CREATE TABLE IF NOT EXISTS public.organization_meeting_participants (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    meeting_id UUID NOT NULL REFERENCES public.organization_meetings(id) ON DELETE CASCADE,
-    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
-    member_id UUID NOT NULL REFERENCES public.organization_members(id) ON DELETE CASCADE,
-    joined_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
-    left_at TIMESTAMP WITH TIME ZONE NULL,
-    is_muted BOOLEAN NOT NULL DEFAULT false,
-    is_camera_off BOOLEAN NOT NULL DEFAULT false,
-    is_screen_sharing BOOLEAN NOT NULL DEFAULT false,
-    CONSTRAINT uq_organization_meeting_participants UNIQUE (meeting_id, member_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_organization_meeting_participants_meeting_left
-    ON public.organization_meeting_participants(meeting_id, left_at);
-CREATE INDEX IF NOT EXISTS idx_organization_meeting_participants_org_member
-    ON public.organization_meeting_participants(organization_id, member_id);
-
-ALTER TABLE public.organization_meeting_participants ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.organization_meeting_participants REPLICA IDENTITY FULL;
-
--- RLS Policies for organization_meetings
-DROP POLICY IF EXISTS "Org members can view same-org meetings" ON public.organization_meetings;
-DROP POLICY IF EXISTS "Org members can create same-org meetings" ON public.organization_meetings;
-DROP POLICY IF EXISTS "Org members can update same-org meetings" ON public.organization_meetings;
-DROP POLICY IF EXISTS "Creators and org admins can delete meetings" ON public.organization_meetings;
-
-CREATE POLICY "Org members can view same-org meetings"
-ON public.organization_meetings
 CREATE INDEX IF NOT EXISTS idx_organization_subscriptions_org_id
     ON public.organization_subscriptions(organization_id);
 CREATE INDEX IF NOT EXISTS idx_organization_subscriptions_plan_id
@@ -1705,6 +1636,214 @@ CROSS JOIN LATERAL (
 ) sp
 WHERE o.role <> 'super_admin'
 ON CONFLICT (organization_id) DO NOTHING;
+
+-- =========================================================
+-- 10B. Instant Video Calls & Scheduled Jitsi Meetings
+-- =========================================================
+
+-- Organization Meetings
+CREATE TABLE IF NOT EXISTS public.organization_meetings (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    event_id UUID NULL REFERENCES public.organization_events(id) ON DELETE SET NULL,
+    channel_id UUID NULL REFERENCES public.chat_channels(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    room_name TEXT NOT NULL UNIQUE,
+    meeting_url TEXT NOT NULL,
+    meeting_type TEXT NOT NULL DEFAULT 'instant'
+        CHECK (meeting_type IN ('instant', 'scheduled')),
+    status TEXT NOT NULL DEFAULT 'live'
+        CHECK (status IN ('scheduled', 'live', 'ended')),
+    created_by UUID NULL REFERENCES public.organization_members(id) ON DELETE SET NULL,
+    started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    ended_at TIMESTAMP WITH TIME ZONE NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_organization_meetings_org_status_started
+    ON public.organization_meetings(organization_id, status, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_organization_meetings_event_id
+    ON public.organization_meetings(event_id);
+CREATE INDEX IF NOT EXISTS idx_organization_meetings_channel_id
+    ON public.organization_meetings(channel_id);
+
+ALTER TABLE public.organization_meetings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organization_meetings REPLICA IDENTITY FULL;
+
+-- Organization Meeting Participants
+CREATE TABLE IF NOT EXISTS public.organization_meeting_participants (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    meeting_id UUID NOT NULL REFERENCES public.organization_meetings(id) ON DELETE CASCADE,
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    member_id UUID NOT NULL REFERENCES public.organization_members(id) ON DELETE CASCADE,
+    joined_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    left_at TIMESTAMP WITH TIME ZONE NULL,
+    is_muted BOOLEAN NOT NULL DEFAULT false,
+    is_camera_off BOOLEAN NOT NULL DEFAULT false,
+    is_screen_sharing BOOLEAN NOT NULL DEFAULT false,
+    CONSTRAINT uq_organization_meeting_participants UNIQUE (meeting_id, member_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_organization_meeting_participants_meeting_left
+    ON public.organization_meeting_participants(meeting_id, left_at);
+CREATE INDEX IF NOT EXISTS idx_organization_meeting_participants_org_member
+    ON public.organization_meeting_participants(organization_id, member_id);
+
+ALTER TABLE public.organization_meeting_participants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organization_meeting_participants REPLICA IDENTITY FULL;
+
+-- RLS Policies for organization_meetings
+DROP POLICY IF EXISTS "Org members can view same-org meetings" ON public.organization_meetings;
+DROP POLICY IF EXISTS "Org members can create same-org meetings" ON public.organization_meetings;
+DROP POLICY IF EXISTS "Org members can update same-org meetings" ON public.organization_meetings;
+DROP POLICY IF EXISTS "Creators and org admins can delete meetings" ON public.organization_meetings;
+
+CREATE POLICY "Org members can view same-org meetings"
+ON public.organization_meetings
+FOR SELECT
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+);
+
+CREATE POLICY "Org members can create same-org meetings"
+ON public.organization_meetings
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    AND (created_by IS NULL OR created_by = public.current_user_member_id())
+);
+
+CREATE POLICY "Org members can update same-org meetings"
+ON public.organization_meetings
+FOR UPDATE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+)
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+);
+
+CREATE POLICY "Creators and org admins can delete meetings"
+ON public.organization_meetings
+FOR DELETE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND (
+        created_by = public.current_user_member_id()
+        OR public.is_org_admin_for(organization_id)
+    )
+);
+
+-- RLS Policies for organization_meeting_participants
+DROP POLICY IF EXISTS "Org members can view same-org meeting participants" ON public.organization_meeting_participants;
+DROP POLICY IF EXISTS "Org members can join same-org meetings" ON public.organization_meeting_participants;
+DROP POLICY IF EXISTS "Members can update own meeting participant state" ON public.organization_meeting_participants;
+DROP POLICY IF EXISTS "Members and admins can remove meeting participants" ON public.organization_meeting_participants;
+
+CREATE POLICY "Org members can view same-org meeting participants"
+ON public.organization_meeting_participants
+FOR SELECT
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    OR (auth.jwt() -> 'user_metadata' ->> 'role') = 'super_admin'
+);
+
+CREATE POLICY "Org members can join same-org meetings"
+ON public.organization_meeting_participants
+FOR INSERT
+TO authenticated
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    AND member_id = public.current_user_member_id()
+    AND EXISTS (
+        SELECT 1 FROM public.organization_meetings m
+        WHERE m.id = organization_meeting_participants.meeting_id
+          AND m.organization_id = organization_meeting_participants.organization_id
+    )
+);
+
+CREATE POLICY "Members can update own meeting participant state"
+ON public.organization_meeting_participants
+FOR UPDATE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND (
+        member_id = public.current_user_member_id()
+        OR public.is_org_admin_for(organization_id)
+    )
+)
+WITH CHECK (
+    organization_id = public.current_user_organization_id()
+    AND (
+        member_id = public.current_user_member_id()
+        OR public.is_org_admin_for(organization_id)
+    )
+);
+
+CREATE POLICY "Members and admins can remove meeting participants"
+ON public.organization_meeting_participants
+FOR DELETE
+TO authenticated
+USING (
+    organization_id = public.current_user_organization_id()
+    AND (
+        member_id = public.current_user_member_id()
+        OR public.is_org_admin_for(organization_id)
+    )
+);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.organization_meetings TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.organization_meeting_participants TO authenticated;
+
+-- Register Meeting tables in supabase_realtime publication
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+        FOREACH tbl IN ARRAY ARRAY[
+            'organization_meetings',
+            'organization_meeting_participants'
+        ]
+        LOOP
+            IF NOT EXISTS (
+                SELECT 1
+                FROM pg_publication_tables
+                WHERE pubname = 'supabase_realtime'
+                  AND schemaname = 'public'
+                  AND tablename = tbl
+            ) THEN
+                EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', tbl);
+            END IF;
+        END LOOP;
+    END IF;
+END
+$$;
+
+-- =========================================================
+-- 10C. Ticket 1.7: Teams, Channel Member Management & @Mentions
+-- =========================================================
+
+-- Organization Teams
+CREATE TABLE IF NOT EXISTS public.organization_teams (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    description TEXT,
+    created_by UUID REFERENCES public.organization_members(id) ON DELETE SET NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now()),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT timezone('utc'::text, now())
+);
 ALTER TABLE public.organization_teams
     ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE,
     ADD COLUMN IF NOT EXISTS description TEXT,
