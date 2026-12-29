@@ -1,45 +1,47 @@
-import { NextResponse } from "next/server";
-import { SupabaseClient } from "@supabase/supabase-js";
+import { NextRequest, NextResponse } from "next/server";
+import { SupabaseClient, User } from "@supabase/supabase-js";
 import crypto from "crypto";
 import {
   createSupabaseAdminClient,
   createSupabaseServerClient,
+  findAuthUserByEmail,
+  findOrganizationMember,
   isSuperAdminEmail,
 } from "@/lib/supabase/server";
 
-function withTimeout<T>(promise: PromiseLike<T>, ms = 2000): Promise<T> {
-  return Promise.race([
-    Promise.resolve(promise),
-    new Promise<T>((_, reject) =>
-      setTimeout(() => reject(new Error("Timeout")), ms)
-    ),
-  ]);
-}
-
 /**
- * Strict password verifier supporting plaintext, SHA-256 hex, and salted hashes
+ * Password verifier supporting plaintext, SHA-256 hex, and salted hashes
+ * for bootstrapping legacy database-seeded accounts into Supabase Auth.
  */
-function verifyPassword(inputPassword: string, storedPassword?: string | null): boolean {
+function verifyLegacyPassword(
+  inputPassword: string,
+  storedPassword?: string | null
+): boolean {
   if (!storedPassword || !inputPassword) return false;
 
-  // 1. Plaintext direct match
   if (storedPassword === inputPassword) {
     return true;
   }
 
-  // 2. Standard SHA-256 hex digest
   const sha256 = crypto.createHash("sha256").update(inputPassword).digest("hex");
   if (storedPassword.toLowerCase() === sha256.toLowerCase()) {
     return true;
   }
 
-  // 3. Salted hash format "salt:sha256"
   if (storedPassword.includes(":")) {
     const [salt, storedHash] = storedPassword.split(":");
     if (salt && storedHash) {
-      const saltedHash = crypto.createHash("sha256").update(salt + inputPassword).digest("hex");
+      const saltedHash = crypto
+        .createHash("sha256")
+        .update(salt + inputPassword)
+        .digest("hex");
       try {
-        if (crypto.timingSafeEqual(Buffer.from(storedHash, "hex"), Buffer.from(saltedHash, "hex"))) {
+        if (
+          crypto.timingSafeEqual(
+            Buffer.from(storedHash, "hex"),
+            Buffer.from(saltedHash, "hex")
+          )
+        ) {
           return true;
         }
       } catch {
@@ -53,94 +55,65 @@ function verifyPassword(inputPassword: string, storedPassword?: string | null): 
   return false;
 }
 
-async function syncLoginCredentials(
+function expireCookieNames(
+  response: NextResponse,
+  request: NextRequest,
+  includeSupabase: boolean
+) {
+  const expiredOpts = { path: "/", maxAge: 0, expires: new Date(0) };
+  const legacyNames = [
+    "lume_auth_session",
+    "lume_user_role",
+    "lume_superadmin_session",
+    "lume_member_status",
+  ];
+
+  for (const name of legacyNames) {
+    response.cookies.set(name, "", expiredOpts);
+  }
+
+  request.cookies.getAll().forEach((c) => {
+    if (c.name.startsWith("lume_") || (includeSupabase && c.name.startsWith("sb-"))) {
+      response.cookies.set(c.name, "", expiredOpts);
+    }
+  });
+}
+
+async function syncLastLogin(
   db: SupabaseClient,
   email: string,
   role: string,
   name: string
 ) {
   try {
-    await db.from("login_credentials").upsert(
-      [
-        {
-          email,
+    const { data: existing } = await db
+      .from("login_credentials")
+      .select("id")
+      .ilike("email", email)
+      .maybeSingle();
+
+    if (existing) {
+      await db
+        .from("login_credentials")
+        .update({
           role,
           name,
           last_login: new Date().toISOString(),
-        },
-      ],
-      { onConflict: "email" }
-    );
-  } catch {
-    // Graceful fallback if table is not yet created in Supabase
-  }
-}
-
-async function ensureSupabaseAuthSession(
-  supabaseSSR: SupabaseClient,
-  supabaseAdmin: SupabaseClient | null,
-  email: string,
-  password: string,
-  role: "super_admin" | "organization",
-  orgName: string
-): Promise<boolean> {
-  try {
-    const authPromise = supabaseSSR.auth.signInWithPassword({ email, password });
-    const { data: signInData, error: signInError } = await withTimeout(authPromise, 2000);
-
-    if (!signInError && signInData?.user) {
-      const existingMetaRole = signInData.user.user_metadata?.role;
-      if (supabaseAdmin && existingMetaRole !== role) {
-        await supabaseAdmin.auth.admin.updateUserById(signInData.user.id, {
-          user_metadata: {
-            ...signInData.user.user_metadata,
-            role,
-            org_name: orgName,
-          },
-        }).catch(() => null);
-      }
-      return true;
+        })
+        .eq("id", existing.id);
     }
   } catch {
-    // Timeout or network exception during remote Auth session check
+    // Non-blocking audit update
   }
-  return false;
 }
 
-function createAuthenticatedResponse(
-  user: { id: string; email: string; role: string; name?: string; org_id?: string },
-  redirectUrl: string,
-  message: string
-) {
-  const response = NextResponse.json({
-    success: true,
-    message,
-    user,
-    redirectUrl,
-  });
-
-  const cookieOptions = {
-    path: "/",
-    httpOnly: false,
-    sameSite: "lax" as const,
-    maxAge: 60 * 60 * 24 * 7, // 7 days
-  };
-
-  response.cookies.set("lume_user_role", user.role, cookieOptions);
-  response.cookies.set("lume_auth_session", JSON.stringify(user), cookieOptions);
-
-  return response;
-}
-
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
     const body = await request.json().catch(() => ({}));
-    const { email, password } = body;
+    const rawEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const rawPassword = typeof body.password === "string" ? body.password : "";
 
-    const trimmedEmail = email?.trim()?.toLowerCase();
-    const rawPassword = password?.trim();
-
-    if (!trimmedEmail || !rawPassword) {
+    if (!rawEmail || !rawPassword) {
       return NextResponse.json(
         { error: "Please enter both Email ID and Password." },
         { status: 400 }
@@ -149,249 +122,359 @@ export async function POST(request: Request) {
 
     if (rawPassword.length < 6) {
       return NextResponse.json(
-        { error: "Invalid email or password" },
+        { error: "Invalid email or password." },
         { status: 401 }
       );
     }
 
-    let supabaseSSR: SupabaseClient | null = null;
-    let supabaseAdmin: SupabaseClient | null = null;
-
-    try {
-      supabaseSSR = await createSupabaseServerClient();
-      supabaseAdmin = createSupabaseAdminClient();
-    } catch {
-      // Offline / fallback mode
-    }
-
+    const supabaseSSR = await createSupabaseServerClient();
+    const supabaseAdmin = createSupabaseAdminClient();
     const db = supabaseAdmin ?? supabaseSSR;
 
-    let existingOrg: {
-      id: string;
-      email: string;
-      password?: string;
-      role?: string;
-      name?: string;
-      status?: string;
-    } | null = null;
+    // 1. Authenticate against Supabase Auth (auth.users)
+    let authUser: User | null = null;
+    let authReachable = true;
+    const { data: signInData, error: signInError } =
+      await supabaseSSR.auth.signInWithPassword({
+        email: rawEmail,
+        password: rawPassword,
+      });
 
-    let credRow: {
-      id: string;
-      email: string;
-      password?: string;
-      role?: string;
-      name?: string;
-      status?: string;
-    } | null = null;
+    if (!signInError && signInData?.user) {
+      authUser = signInData.user;
+    } else if (signInError) {
+      const errMsg = signInError.message?.toLowerCase() || "";
+      const errCode = (signInError as { code?: string }).code?.toLowerCase() || "";
+      const errStatus = (signInError as { status?: number }).status;
 
-    if (db) {
-      try {
-        const orgPromise = db
-          .from("organizations")
-          .select("*")
-          .ilike("email", trimmedEmail)
-          .maybeSingle();
-        const { data: orgData } = await withTimeout(orgPromise, 1800);
-        existingOrg = orgData;
-      } catch {
-        // DB lookup fallback
+      if (errStatus === 0 || errMsg === "fetch failed") {
+        authReachable = false;
       }
 
-      try {
-        const credPromise = db
-          .from("login_credentials")
-          .select("*")
-          .ilike("email", trimmedEmail)
-          .maybeSingle();
-        const { data: credData } = await withTimeout(credPromise, 1800);
-        credRow = credData;
-      } catch {
-        // DB lookup fallback
-      }
-    }
-
-    // =========================================================================
-    // CASE A: Super Admin Login (admin@lumeconnect.com or role === "super_admin")
-    // =========================================================================
-    const isSuperAdminAccount =
-      isSuperAdminEmail(trimmedEmail) ||
-      existingOrg?.role === "super_admin" ||
-      credRow?.role === "super_admin";
-
-    if (isSuperAdminAccount) {
-      const adminDisplayName =
-        existingOrg?.name || credRow?.name || "Lume Connect Super Admin";
-
-      // 1. Check seeded Super Admin password ("admin123" or SHA-256 hash)
-      const isSeededAdminPassword =
-        rawPassword === "admin123" ||
-        verifyPassword(rawPassword, "240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9");
-
-      // 2. Check stored DB password if present
-      const dbPasswordMatches =
-        (existingOrg?.password ? verifyPassword(rawPassword, existingOrg.password) : false) ||
-        (credRow?.password ? verifyPassword(rawPassword, credRow.password) : false);
-
-      let verifiedSuperAdmin = isSeededAdminPassword || dbPasswordMatches;
-
-      // 3. If SSR client available, also test Supabase Auth (auth.users)
-      if (supabaseSSR && !verifiedSuperAdmin) {
-        try {
-          const authSignIn = await withTimeout(
-            supabaseSSR.auth.signInWithPassword({
-              email: trimmedEmail,
-              password: rawPassword,
-            }),
-            1800
+      // Banned user in auth.users -> check if deactivated/suspended and return 403
+      if (errCode === "user_banned" || errMsg.includes("banned")) {
+        const member = await findOrganizationMember(db, "", rawEmail).catch(() => null);
+        if (member?.status === "deactivated") {
+          const res = NextResponse.json(
+            {
+              error:
+                "Your employee account has been deactivated. Please contact your organization administrator.",
+            },
+            { status: 403 }
           );
-          if (!authSignIn.error && authSignIn.data?.user) {
-            verifiedSuperAdmin = true;
-          }
-        } catch {
-          // Auth check timeout
+          expireCookieNames(res, request, true);
+          return res;
         }
-      }
-
-      // FAIL CLOSED: If credentials do not match, reject with 401
-      if (!verifiedSuperAdmin) {
-        return NextResponse.json(
-          { error: "Invalid email or password" },
-          { status: 401 }
-        );
-      }
-
-      // Establish Supabase SSR session in background if possible
-      if (supabaseSSR) {
-        await ensureSupabaseAuthSession(
-          supabaseSSR,
-          supabaseAdmin,
-          trimmedEmail,
-          rawPassword,
-          "super_admin",
-          adminDisplayName
-        ).catch(() => null);
-      }
-
-      if (db) {
-        await syncLoginCredentials(db, trimmedEmail, "super_admin", adminDisplayName).catch(() => null);
-      }
-
-      const adminUser = {
-        id: existingOrg?.id || "superadmin-default",
-        email: existingOrg?.email || trimmedEmail,
-        role: "super_admin",
-        name: existingOrg?.name || adminDisplayName,
-      };
-
-      return createAuthenticatedResponse(
-        adminUser,
-        "/superadmin/add-organization",
-        "Super Admin authenticated successfully."
-      );
-    }
-
-    // =========================================================================
-    // CASE B: Organization Login
-    // =========================================================================
-    if (existingOrg && existingOrg.role === "organization") {
-      // 1. Enforce account suspension check
-      const isSuspended =
-        existingOrg.status === "suspended" || credRow?.status === "suspended";
-
-      if (isSuspended) {
-        return NextResponse.json(
-          { error: "This organization account has been suspended. Please contact the Super Administrator." },
-          { status: 403 }
-        );
-      }
-
-      // 2. Strict password verification
-      let authenticated =
-        verifyPassword(rawPassword, existingOrg.password) ||
-        (credRow?.password ? verifyPassword(rawPassword, credRow.password) : false);
-
-      if (!authenticated && supabaseSSR) {
-        try {
-          const { data: authCheck } = await withTimeout(
-            supabaseSSR.auth.signInWithPassword({
-              email: trimmedEmail,
-              password: rawPassword,
-            }),
-            1800
-          );
-          authenticated = Boolean(authCheck?.user);
-        } catch {
-          // Auth timeout
-        }
-      }
-
-      // FAIL CLOSED: If password does not match, return 401
-      if (!authenticated) {
-        return NextResponse.json(
-          { error: "Invalid email or password" },
-          { status: 401 }
-        );
-      }
-
-      // Update audit timestamp
-      if (db) {
-        try {
-          await db
+        if (member?.organization_id) {
+          const { data: orgRow } = await db
             .from("organizations")
-            .update({ updated_at: new Date().toISOString() })
-            .eq("id", existingOrg.id);
-        } catch {
-          // ignore
-        }
-
-        try {
-          await syncLoginCredentials(
-            db,
-            trimmedEmail,
-            "organization",
-            existingOrg.name || trimmedEmail.split("@")[0]
-          );
-        } catch {
-          // ignore
+            .select("status")
+            .eq("id", member.organization_id)
+            .maybeSingle();
+          if (orgRow?.status === "suspended") {
+            const res = NextResponse.json(
+              {
+                error:
+                  "This organization account has been suspended. Please contact the Super Administrator.",
+              },
+              { status: 403 }
+            );
+            expireCookieNames(res, request, true);
+            return res;
+          }
         }
       }
 
-      if (supabaseSSR) {
-        await ensureSupabaseAuthSession(
-          supabaseSSR,
-          supabaseAdmin,
-          trimmedEmail,
-          rawPassword,
-          "organization",
-          existingOrg.name || "Organization"
-        ).catch(() => null);
+      // 2. Bootstrap only if the account does NOT exist in auth.users yet,
+      //    but has a valid seeded record in login_credentials or organizations.
+      if (supabaseAdmin) {
+        const existingAuth = await findAuthUserByEmail(supabaseAdmin, rawEmail);
+
+        if (!existingAuth) {
+          const [{ data: credRow }, { data: orgRow }] = await Promise.all([
+            supabaseAdmin
+              .from("login_credentials")
+              .select("*")
+              .ilike("email", rawEmail)
+              .maybeSingle(),
+            supabaseAdmin
+              .from("organizations")
+              .select("*")
+              .ilike("email", rawEmail)
+              .maybeSingle(),
+          ]);
+
+          const isSuperAdminSeed =
+            isSuperAdminEmail(rawEmail) &&
+            (credRow?.role === "super_admin" || orgRow?.role === "super_admin");
+
+          const passwordMatches =
+            verifyLegacyPassword(rawPassword, credRow?.password) ||
+            verifyLegacyPassword(rawPassword, orgRow?.password);
+
+          if (passwordMatches) {
+            if (orgRow?.status === "suspended" && !isSuperAdminSeed) {
+              const res = NextResponse.json(
+                {
+                  error:
+                    "This organization account has been suspended. Please contact the Super Administrator.",
+                },
+                { status: 403 }
+              );
+              expireCookieNames(res, request, true);
+              return res;
+            }
+
+            const roleMeta = isSuperAdminSeed ? "super_admin" : "organization";
+            const nameMeta =
+              orgRow?.name ||
+              credRow?.name ||
+              (isSuperAdminSeed ? "Lume Connect Super Admin" : rawEmail.split("@")[0]);
+
+            const { data: created } = await supabaseAdmin.auth.admin.createUser({
+              email: rawEmail,
+              password: rawPassword,
+              email_confirm: true,
+              user_metadata: {
+                role: roleMeta,
+                org_name: nameMeta,
+              },
+            });
+
+            if (created?.user) {
+              const { data: retryData, error: retryErr } =
+                await supabaseSSR.auth.signInWithPassword({
+                  email: rawEmail,
+                  password: rawPassword,
+                });
+
+              if (!retryErr && retryData?.user) {
+                authUser = retryData.user;
+              }
+            }
+          }
+        }
       }
-
-      const orgUser = {
-        id: existingOrg.id,
-        email: existingOrg.email,
-        role: "organization",
-        name: existingOrg.name,
-        org_id: existingOrg.id,
-      };
-
-      return createAuthenticatedResponse(
-        orgUser,
-        "/organization/dashboard",
-        "Organization authenticated successfully."
-      );
     }
 
-    // =========================================================================
-    // CASE C: Unknown or Unregistered Account -> FAIL CLOSED
-    // =========================================================================
-    return NextResponse.json(
-      { error: "Invalid email or password" },
-      { status: 401 }
-    );
+    if (!authUser || !authUser.email) {
+      if (!authReachable) {
+        return NextResponse.json(
+          {
+            error:
+              "Unable to reach Supabase authentication service. Check NEXT_PUBLIC_SUPABASE_URL in frontend/.env.local.",
+          },
+          { status: 503 }
+        );
+      }
+      const res = NextResponse.json(
+        { error: "Invalid email or password." },
+        { status: 401 }
+      );
+      expireCookieNames(res, request, false);
+      return res;
+    }
+
+    // 3. Verify RBAC Role & Account Status
+    // Case A: Super Admin
+    if (isSuperAdminEmail(rawEmail)) {
+      const [{ data: orgRow }, { data: credRow }] = await Promise.all([
+        db.from("organizations").select("id, name, role").ilike("email", rawEmail).maybeSingle(),
+        db
+          .from("login_credentials")
+          .select("id, name, role")
+          .ilike("email", rawEmail)
+          .maybeSingle(),
+      ]);
+
+      const metaRole =
+        (authUser.user_metadata?.role as string | undefined) ||
+        (authUser.app_metadata?.role as string | undefined);
+
+      const hasConflictingRole =
+        (orgRow?.role && orgRow.role !== "super_admin") ||
+        (credRow?.role && credRow.role !== "super_admin");
+
+      const isVerifiedSuperAdmin =
+        orgRow?.role === "super_admin" ||
+        credRow?.role === "super_admin" ||
+        (!hasConflictingRole && metaRole === "super_admin");
+
+      if (isVerifiedSuperAdmin) {
+        const displayName =
+          orgRow?.name ||
+          credRow?.name ||
+          (authUser.user_metadata?.org_name as string | undefined) ||
+          "Lume Connect Super Admin";
+
+        if (supabaseAdmin && authUser.user_metadata?.role !== "super_admin") {
+          await supabaseAdmin.auth.admin
+            .updateUserById(authUser.id, {
+              user_metadata: {
+                ...authUser.user_metadata,
+                role: "super_admin",
+                org_name: displayName,
+              },
+            })
+            .catch(() => null);
+        }
+
+        await syncLastLogin(db, rawEmail, "super_admin", displayName);
+
+        const res = NextResponse.json({
+          success: true,
+          message: "Super Admin authenticated successfully.",
+          user: {
+            id: authUser.id,
+            email: rawEmail,
+            role: "super_admin",
+            name: displayName,
+          },
+          redirectUrl: "/superadmin/add-organization",
+        });
+        expireCookieNames(res, request, false);
+        return res;
+      }
+    }
+
+    // Case B: Organization Member (org_admin, manager, member)
+    const member = await findOrganizationMember(db, authUser.id, rawEmail);
+
+    if (!member) {
+      await supabaseSSR.auth.signOut().catch(() => null);
+      const res = NextResponse.json(
+        {
+          error:
+            "No active organization membership found for this account. Please contact your administrator.",
+        },
+        { status: 403 }
+      );
+      expireCookieNames(res, request, true);
+      return res;
+    }
+
+    if (member.status === "deactivated") {
+      await supabaseSSR.auth.signOut().catch(() => null);
+      const res = NextResponse.json(
+        {
+          error:
+            "Your employee account has been deactivated. Please contact your organization administrator.",
+        },
+        { status: 403 }
+      );
+      expireCookieNames(res, request, true);
+      return res;
+    }
+
+    const { data: organization } = await db
+      .from("organizations")
+      .select("id, name, status")
+      .eq("id", member.organization_id)
+      .maybeSingle();
+
+    if (!organization || organization.status === "suspended") {
+      await supabaseSSR.auth.signOut().catch(() => null);
+      const res = NextResponse.json(
+        {
+          error:
+            "This organization account has been suspended. Please contact the Super Administrator.",
+        },
+        { status: 403 }
+      );
+      expireCookieNames(res, request, true);
+      return res;
+    }
+
+    if (!["org_admin", "manager", "member"].includes(member.role)) {
+      await supabaseSSR.auth.signOut().catch(() => null);
+      const res = NextResponse.json(
+        { error: "Invalid organization member role." },
+        { status: 403 }
+      );
+      expireCookieNames(res, request, true);
+      return res;
+    }
+
+    // Link user_id and activate invited member on first successful sign-in
+    const memberUpdates: Record<string, unknown> = {};
+    if (!member.user_id) {
+      memberUpdates.user_id = authUser.id;
+    }
+    if (member.status === "invited") {
+      memberUpdates.status = "active";
+    }
+    if (Object.keys(memberUpdates).length > 0) {
+      memberUpdates.updated_at = new Date().toISOString();
+      try {
+        await db
+          .from("organization_members")
+          .update(memberUpdates)
+          .eq("id", member.id);
+      } catch {
+        // Non-blocking member link/activation update
+      }
+    }
+
+    // Sync user_metadata with real RBAC role and org_id
+    if (
+      supabaseAdmin &&
+      (authUser.user_metadata?.role !== member.role ||
+        authUser.user_metadata?.org_id !== organization.id)
+    ) {
+      await supabaseAdmin.auth.admin
+        .updateUserById(authUser.id, {
+          user_metadata: {
+            ...authUser.user_metadata,
+            role: member.role,
+            org_id: organization.id,
+            org_name: organization.name,
+          },
+        })
+        .catch(() => null);
+    }
+
+    await Promise.all([
+      Promise.resolve(
+        db
+          .from("organizations")
+          .update({ updated_at: new Date().toISOString() })
+          .eq("id", organization.id)
+      ).catch(() => null),
+      syncLastLogin(
+        db,
+        rawEmail,
+        member.role,
+        member.display_name || organization.name
+      ),
+    ]);
+
+    const res = NextResponse.json({
+      success: true,
+      message: "Authenticated successfully.",
+      user: {
+        id: authUser.id,
+        email: member.email,
+        role: member.role,
+        status: "active",
+        name: organization.name,
+        org_id: organization.id,
+        member_id: member.id,
+        display_name: member.display_name || organization.name,
+        job_title: member.job_title ?? undefined,
+        phone: member.phone ?? undefined,
+        avatar_url: member.avatar_url ?? undefined,
+        presence_status: member.presence_status,
+      },
+      redirectUrl: "/organization/dashboard",
+    });
+    expireCookieNames(res, request, false);
+    return res;
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Internal authentication error";
     console.error("[API /api/auth/login] Exception:", msg);
-    return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
+    return NextResponse.json(
+      { error: "Unable to complete authentication." },
+      { status: 500 }
+    );
   }
 }

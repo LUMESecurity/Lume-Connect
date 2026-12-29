@@ -80,103 +80,51 @@ export async function requireOrgApiContext(
     };
   }
 
-  let currentMember = session.member;
+  let currentMember: OrganizationMember | null = null;
+  const candidateMember = session.member;
 
-  // Ensure currentMember has a real row in public.organization_members
-  if (!currentMember || !UUID_REGEX.test(currentMember.id)) {
-    const email = (session.user.email || "").trim().toLowerCase();
-    const { data: found } = await db
-      .from("organization_members")
-      .select("*")
-      .eq("organization_id", organizationId)
-      .ilike("email", email)
-      .maybeSingle();
-
-    if (found) {
-      currentMember = found as OrganizationMember;
-    } else if (email) {
-      const displayName =
-        session.member?.display_name ||
-        session.organization?.name ||
-        email.split("@")[0];
-
-      const { data: created } = await db
-        .from("organization_members")
-        .insert({
-          organization_id: organizationId,
-          user_id: UUID_REGEX.test(session.user.id) ? session.user.id : null,
-          email,
-          display_name: displayName,
-          job_title:
-            session.role === "super_admin"
-              ? "Global Administrator"
-              : "Organization Admin",
-          role: "org_admin",
-          status: "active",
-          presence_status: "available",
-        })
-        .select("*")
-        .maybeSingle();
-
-      if (created) {
-        currentMember = created as OrganizationMember;
-      }
-    }
-  } else {
-    // Confirm the member row exists in organization_members (not just synthesized with orgId)
+  if (candidateMember && UUID_REGEX.test(candidateMember.id)) {
     const { data: existingById } = await db
       .from("organization_members")
       .select("*")
-      .eq("id", currentMember.id)
+      .eq("id", candidateMember.id)
       .eq("organization_id", organizationId)
       .maybeSingle();
 
     if (existingById) {
       currentMember = existingById as OrganizationMember;
-    } else {
-      const email = (currentMember.email || session.user.email || "")
-        .trim()
-        .toLowerCase();
-      const { data: existingByEmail } = await db
+    }
+  }
+
+  if (!currentMember) {
+    const email = (candidateMember?.email || session.user.email || "")
+      .trim()
+      .toLowerCase();
+
+    if (email) {
+      const { data: found } = await db
         .from("organization_members")
         .select("*")
         .eq("organization_id", organizationId)
         .ilike("email", email)
         .maybeSingle();
 
-      if (existingByEmail) {
-        currentMember = existingByEmail as OrganizationMember;
-      } else if (email) {
-        const { data: inserted } = await db
-          .from("organization_members")
-          .insert({
-            organization_id: organizationId,
-            user_id: UUID_REGEX.test(session.user.id) ? session.user.id : null,
-            email,
-            display_name:
-              currentMember.display_name ||
-              session.organization?.name ||
-              email.split("@")[0],
-            job_title: currentMember.job_title || "Organization Admin",
-            role: currentMember.role || "org_admin",
-            status: "active",
-            presence_status: currentMember.presence_status || "available",
-          })
-          .select("*")
-          .maybeSingle();
-
-        if (inserted) {
-          currentMember = inserted as OrganizationMember;
-        }
+      if (found) {
+        currentMember = found as OrganizationMember;
       }
     }
   }
 
-  if (!currentMember) {
+  if (!currentMember || currentMember.status === "deactivated") {
     return {
       ctx: null,
       errorResponse: NextResponse.json(
-        { error: "Unable to resolve organization member profile." },
+        {
+          error:
+            currentMember?.status === "deactivated"
+              ? "Your employee account has been deactivated. Access is revoked."
+              : "Unable to resolve organization member profile.",
+        },
         { status: 403 }
       ),
     };

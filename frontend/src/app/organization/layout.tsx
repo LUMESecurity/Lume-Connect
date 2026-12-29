@@ -4,7 +4,6 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import {
-  getCurrentUser,
   getVerifiedSession,
   logoutUser,
 } from "@/lib/supabase/service";
@@ -423,7 +422,7 @@ function WorkspaceShellInner({
   const handleLogout = async () => {
     await setPresenceStatus("offline");
     await logoutUser();
-    router.push("/superadmin/login");
+    router.push("/login");
     router.refresh();
   };
 
@@ -727,20 +726,21 @@ export default function OrganizationLayout({
     let active = true;
     async function verifySession() {
       try {
-        const [verified, localUser] = await Promise.all([
-          getVerifiedSession(),
-          getCurrentUser(),
-        ]);
-        const resolved = verified.user ?? localUser;
+        const verified = await getVerifiedSession();
         if (!active) return;
-        if (!resolved) {
-          router.replace("/superadmin/login");
+        if (!verified.authenticated || !verified.user) {
+          if (verified.status === 403) {
+            await logoutUser();
+            router.replace("/login?error=account_deactivated");
+            return;
+          }
+          router.replace("/login");
           return;
         }
-        setCurrentUser(resolved);
+        setCurrentUser(verified.user);
       } catch {
         if (active) {
-          router.replace("/superadmin/login");
+          router.replace("/login");
         }
       }
     }

@@ -131,7 +131,7 @@ export default function OrganizationBillingPage() {
         setErrorMsg(null);
 
         if (res.status === 401) {
-          router.replace("/superadmin/login");
+          router.replace("/login");
           return;
         }
 

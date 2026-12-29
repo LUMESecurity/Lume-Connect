@@ -15,7 +15,7 @@ export function AdminHeader({ user }: AdminHeaderProps) {
 
   const handleLogout = async () => {
     await logoutSuperAdmin();
-    router.push("/superadmin/login");
+    router.push("/login");
     router.refresh();
   };
 

@@ -341,7 +341,53 @@ export async function POST(request: Request) {
       );
     }
 
-    // 3. Sync to dedicated login_credentials table if it exists
+    // 3. Provision initial org_admin member row in public.organization_members
+    const { data: existingMember, error: memberLookupErr } = await supabaseAdmin
+      .from("organization_members")
+      .select("id")
+      .eq("organization_id", orgData.id)
+      .ilike("email", trimmedEmail)
+      .limit(1)
+      .maybeSingle();
+
+    if (memberLookupErr) {
+      console.warn(
+        "[API POST /api/organizations] Member lookup warning:",
+        memberLookupErr.message
+      );
+    }
+
+    if (!existingMember) {
+      const { error: memberInsertErr } = await supabaseAdmin
+        .from("organization_members")
+        .insert([
+          {
+            organization_id: orgData.id,
+            user_id: authUserId ?? null,
+            email: trimmedEmail,
+            display_name: trimmedName,
+            job_title: "Organization Admin",
+            role: "org_admin",
+            status: "active",
+            presence_status: "available",
+          },
+        ]);
+
+      if (memberInsertErr) {
+        console.error(
+          "[API POST /api/organizations] Failed to provision initial org_admin member:",
+          memberInsertErr
+        );
+        return NextResponse.json(
+          {
+            error: `Organization created, but failed to provision initial Organization Admin member: ${memberInsertErr.message}`,
+          },
+          { status: 500 }
+        );
+      }
+    }
+
+    // 4. Sync to dedicated login_credentials table if it exists
     try {
       await supabaseAdmin.from("login_credentials").upsert(
         [
