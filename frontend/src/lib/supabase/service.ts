@@ -1,10 +1,9 @@
 import { createClient, isSupabaseConfigured } from "./client";
-import { AuthUser, Organization, UserRole } from "./types";
+import { AuthUser, Organization } from "./types";
 
-const LOCAL_STORAGE_SESSION_KEY = "lume_auth_session";
 const LOCAL_STORAGE_ORGS_KEY = "lume_mock_organizations";
 
-function withTimeout<T>(promise: Promise<T>, ms = 2500): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, ms = 4000): Promise<T> {
   return Promise.race([
     promise,
     new Promise<T>((_, reject) =>
@@ -14,25 +13,90 @@ function withTimeout<T>(promise: Promise<T>, ms = 2500): Promise<T> {
 }
 
 /**
- * Universal Login for both Super Admin and Organizations with RBAC
- * Signs into Supabase Auth and updates Last Sign In.
+ * Clears all sb-* and lume_* cookies, localStorage keys, and sessionStorage on sign-out
+ * or session revocation.
  */
-export async function loginUser(email: string, password: string): Promise<{
+export function clearClientAuthState(): void {
+  if (typeof window === "undefined") return;
+
+  try {
+    const knownCookies = [
+      "lume_auth_session",
+      "lume_user_role",
+      "lume_superadmin_session",
+      "lume_member_status",
+    ];
+
+    const existingCookies = document.cookie
+      ? document.cookie
+          .split(";")
+          .map((c) => c.trim().split("=")[0])
+          .filter(Boolean)
+      : [];
+
+    const toDelete = new Set<string>(knownCookies);
+    for (const name of existingCookies) {
+      if (name.startsWith("sb-") || name.startsWith("lume_")) {
+        toDelete.add(name);
+      }
+    }
+
+    const hostname = window.location.hostname;
+    const expireSuffix = "path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax";
+
+    toDelete.forEach((name) => {
+      document.cookie = `${name}=; ${expireSuffix}`;
+      if (hostname && hostname !== "localhost") {
+        document.cookie = `${name}=; domain=${hostname}; ${expireSuffix}`;
+      }
+    });
+  } catch {
+    // ignore cookie cleanup errors
+  }
+
+  try {
+    window.localStorage.clear();
+  } catch {
+    // ignore storage access errors
+  }
+
+  try {
+    window.sessionStorage.clear();
+  } catch {
+    // ignore storage access errors
+  }
+}
+
+/**
+ * Universal Login for super_admin, org_admin, manager, and member via /api/auth/login.
+ */
+export async function loginUser(
+  email: string,
+  password: string
+): Promise<{
   user: AuthUser | null;
   error: string | null;
   redirectUrl: string;
+  status?: number;
 }> {
   const trimmedEmail = email.trim();
 
   if (!trimmedEmail || !password) {
-    return { user: null, error: "Please enter both Email and Password", redirectUrl: "" };
+    return {
+      user: null,
+      error: "Please enter both Email and Password.",
+      redirectUrl: "",
+    };
   }
 
   if (password.length < 6) {
-    return { user: null, error: "Password must be at least 6 characters", redirectUrl: "" };
+    return {
+      user: null,
+      error: "Password must be at least 6 characters.",
+      redirectUrl: "",
+    };
   }
 
-  // 1. Call server API endpoint to authenticate and store in Supabase
   try {
     const res = await fetch("/api/auth/login", {
       method: "POST",
@@ -40,123 +104,41 @@ export async function loginUser(email: string, password: string): Promise<{
       body: JSON.stringify({ email: trimmedEmail, password }),
     });
 
-    const json = await res.json();
+    const json = await res.json().catch(() => ({}));
+
     if (res.ok && json.success && json.user) {
       const authUser = json.user as AuthUser;
-      setSessionCookies(authUser);
+      const defaultRedirect =
+        authUser.role === "super_admin"
+          ? "/superadmin/add-organization"
+          : "/organization/dashboard";
+
       return {
         user: authUser,
         error: null,
-        redirectUrl:
-          json.redirectUrl ||
-          (authUser.role === "organization"
-            ? "/organization/dashboard"
-            : "/superadmin/add-organization"),
+        redirectUrl: json.redirectUrl || defaultRedirect,
+        status: res.status,
       };
     }
 
-    if (
-      res.status === 400 ||
-      res.status === 401 ||
-      res.status === 403 ||
-      (json.error && !json.error.includes("Internal"))
-    ) {
-      return { user: null, error: json.error || "Invalid email or password", redirectUrl: "" };
+    if (res.status === 403) {
+      clearClientAuthState();
     }
 
-    if (isSupabaseConfigured()) {
-      return {
-        user: null,
-        error: json.error || "Invalid email or password",
-        redirectUrl: "",
-      };
-    }
+    return {
+      user: null,
+      error: json.error || "Invalid email or password.",
+      redirectUrl: "",
+      status: res.status,
+    };
   } catch (apiErr) {
     console.warn("[loginUser] API login route exception:", apiErr);
-    if (isSupabaseConfigured()) {
-      return {
-        user: null,
-        error: "Unable to verify credentials with authentication server. Please try again.",
-        redirectUrl: "",
-      };
-    }
-  }
-
-  // 2. Direct client Supabase Auth Fallback
-
-  // 2. Check organizations table in Supabase
-  if (isSupabaseConfigured()) {
-    try {
-      const supabase = createClient();
-      const remoteOrgCheck = async () => {
-        const { data } = await supabase
-          .from("organizations")
-          .select("*")
-          .ilike("email", trimmedEmail)
-          .eq("password", password)
-          .maybeSingle();
-
-        if (data) {
-          return {
-            id: data.id,
-            email: data.email,
-            role: "organization" as UserRole,
-            name: data.name,
-            org_id: data.id,
-          };
-        }
-        return null;
-      };
-
-      const remoteOrg = await withTimeout(remoteOrgCheck(), 2000).catch(() => null);
-      if (remoteOrg) {
-        setSessionCookies(remoteOrg);
-        return { user: remoteOrg, error: null, redirectUrl: "/organization/dashboard" };
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  // 3. Check local registered organizations
-  const localOrgs = getStoredOrganizations();
-  const localMatch = localOrgs.find(
-    (o) => o.email.toLowerCase() === trimmedEmail.toLowerCase() && o.password === password
-  );
-
-  if (localMatch) {
-    const orgUser: AuthUser = {
-      id: localMatch.id,
-      email: localMatch.email,
-      role: "organization",
-      name: localMatch.name,
-      org_id: localMatch.id,
+    return {
+      user: null,
+      error: "Unable to reach authentication server. Please try again.",
+      redirectUrl: "",
     };
-    setSessionCookies(orgUser);
-    return { user: orgUser, error: null, redirectUrl: "/organization/dashboard" };
   }
-
-  // 4. Default Super Admin fallback
-  if (
-    (trimmedEmail.toLowerCase() === "admin@lumeconnect.com" ||
-      trimmedEmail.toLowerCase() === "admin@lumeconnect.in") &&
-    password === "admin123"
-  ) {
-    const superAdmin: AuthUser = {
-      id: "superadmin-default",
-      email: trimmedEmail,
-      role: "super_admin",
-      name: "Super Admin",
-    };
-    setSessionCookies(superAdmin);
-    return { user: superAdmin, error: null, redirectUrl: "/superadmin/add-organization" };
-  }
-
-  return {
-    user: null,
-    error: "Invalid email or password. Please verify your credentials.",
-    redirectUrl: "",
-  };
 }
 
 export async function loginSuperAdmin(email: string, password: string) {
@@ -168,9 +150,81 @@ export async function loginSuperAdmin(email: string, password: string) {
   };
 }
 
+/**
+ * Triggers Supabase password recovery email pointing to /auth/reset-password.
+ */
+export async function requestPasswordReset(
+  email: string
+): Promise<{ error: string | null }> {
+  const trimmedEmail = email.trim().toLowerCase();
+  if (!trimmedEmail) {
+    return { error: "Please enter your email address." };
+  }
+
+  if (!isSupabaseConfigured()) {
+    return { error: "Authentication service is not configured." };
+  }
+
+  try {
+    const supabase = createClient();
+    const redirectTo =
+      typeof window !== "undefined"
+        ? `${window.location.origin}/auth/reset-password`
+        : undefined;
+
+    const { error } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
+      redirectTo,
+    });
+
+    if (error) {
+      return { error: error.message };
+    }
+
+    return { error: null };
+  } catch (err: unknown) {
+    const msg =
+      err instanceof Error ? err.message : "Failed to send password reset email.";
+    return { error: msg };
+  }
+}
+
+/**
+ * Updates the currently authenticated recovery user's password via Supabase Auth.
+ */
+export async function updateUserPassword(
+  newPassword: string
+): Promise<{ error: string | null }> {
+  if (!newPassword || newPassword.length < 6) {
+    return { error: "Password must be at least 6 characters long." };
+  }
+
+  if (!isSupabaseConfigured()) {
+    return { error: "Authentication service is not configured." };
+  }
+
+  try {
+    const supabase = createClient();
+    const { error } = await supabase.auth.updateUser({
+      password: newPassword,
+    });
+
+    if (error) {
+      return { error: error.message };
+    }
+
+    return { error: null };
+  } catch (err: unknown) {
+    const msg =
+      err instanceof Error ? err.message : "Failed to update password.";
+    return { error: msg };
+  }
+}
+
 export async function logoutUser(): Promise<void> {
   try {
-    await fetch("/api/auth/logout", { method: "POST" });
+    await withTimeout(fetch("/api/auth/logout", { method: "POST" }), 2500).catch(
+      () => null
+    );
   } catch {
     // ignore
   }
@@ -178,18 +232,13 @@ export async function logoutUser(): Promise<void> {
   if (isSupabaseConfigured()) {
     try {
       const supabase = createClient();
-      await withTimeout(supabase.auth.signOut(), 1500).catch(() => {});
+      await withTimeout(supabase.auth.signOut(), 2000).catch(() => null);
     } catch {
       // ignore
     }
   }
 
-  if (typeof window !== "undefined") {
-    localStorage.removeItem(LOCAL_STORAGE_SESSION_KEY);
-    document.cookie = "lume_auth_session=; path=/; max-age=0; SameSite=Lax";
-    document.cookie = "lume_user_role=; path=/; max-age=0; SameSite=Lax";
-    document.cookie = "lume_superadmin_session=; path=/; max-age=0; SameSite=Lax";
-  }
+  clearClientAuthState();
 }
 
 export const logoutSuperAdmin = logoutUser;
@@ -198,17 +247,42 @@ export async function getVerifiedSession(): Promise<{
   authenticated: boolean;
   isVerifiedSuperAdmin: boolean;
   user: AuthUser | null;
+  status?: number;
+  error?: string | null;
+  redirectUrl?: string;
 }> {
   try {
     const res = await fetch("/api/auth/session", { cache: "no-store" });
-    if (!res.ok) {
-      return { authenticated: false, isVerifiedSuperAdmin: false, user: null };
+    const json = await res.json().catch(() => ({}));
+
+    if (res.status === 403) {
+      clearClientAuthState();
+      return {
+        authenticated: false,
+        isVerifiedSuperAdmin: false,
+        user: null,
+        status: 403,
+        error: json?.error || "Access revoked.",
+      };
     }
-    const json = await res.json();
+
+    if (!res.ok) {
+      return {
+        authenticated: false,
+        isVerifiedSuperAdmin: false,
+        user: null,
+        status: res.status,
+        error: json?.error || null,
+      };
+    }
+
     return {
       authenticated: Boolean(json.authenticated),
       isVerifiedSuperAdmin: Boolean(json.isVerifiedSuperAdmin),
       user: (json.user as AuthUser | null) ?? null,
+      status: res.status,
+      error: null,
+      redirectUrl: json.redirectUrl,
     };
   } catch {
     return { authenticated: false, isVerifiedSuperAdmin: false, user: null };
@@ -216,45 +290,8 @@ export async function getVerifiedSession(): Promise<{
 }
 
 export async function getCurrentUser(): Promise<AuthUser | null> {
-  // Check local session first
-  if (typeof window !== "undefined") {
-    const raw = localStorage.getItem(LOCAL_STORAGE_SESSION_KEY);
-    if (raw) {
-      try {
-        return JSON.parse(raw);
-      } catch {
-        // ignore
-      }
-    }
-  }
-
-  if (isSupabaseConfigured()) {
-    try {
-      const supabase = createClient();
-      const getUserPromise = async () => {
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-        if (user) {
-          const userRole: UserRole =
-            user.user_metadata?.role === "organization" ? "organization" : "super_admin";
-          return {
-            id: user.id,
-            email: user.email || "",
-            role: userRole,
-            name: user.user_metadata?.org_name,
-          };
-        }
-        return null;
-      };
-
-      return await withTimeout(getUserPromise(), 1500).catch(() => null);
-    } catch {
-      // ignore
-    }
-  }
-
-  return null;
+  const session = await getVerifiedSession();
+  return session.authenticated ? session.user : null;
 }
 
 export const getCurrentAdmin = getCurrentUser;
@@ -284,7 +321,6 @@ export async function addOrganization(
     return { data: null, error: "Password must be at least 6 characters" };
   }
 
-  // 1. Call server API endpoint to save directly into Supabase
   try {
     const res = await fetch("/api/organizations", {
       method: "POST",
@@ -310,28 +346,12 @@ export async function addOrganization(
         `Failed to save organization to database (HTTP ${res.status}).`,
     };
   } catch (apiErr) {
-    if (isSupabaseConfigured()) {
-      const msg =
-        apiErr instanceof Error
-          ? apiErr.message
-          : "Network error saving organization to database.";
-      return { data: null, error: msg };
-    }
-    console.warn("API route exception, falling back:", apiErr);
+    const msg =
+      apiErr instanceof Error
+        ? apiErr.message
+        : "Network error saving organization to database.";
+    return { data: null, error: msg };
   }
-
-  // Fallback local save only when Supabase is not configured (offline demo mode)
-  const newOrg: Organization = {
-    id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `org-${Date.now()}`,
-    name: trimmedName,
-    email: trimmedEmail,
-    password: orgPassword,
-    role: "organization",
-    created_at: new Date().toISOString(),
-  };
-
-  storeLocalOrganization(newOrg);
-  return { data: newOrg, error: null };
 }
 
 /**
@@ -379,27 +399,18 @@ function removeLocalOrganization(id: string, email?: string) {
   }
 }
 
-function setSessionCookies(user: AuthUser) {
-  if (typeof window !== "undefined") {
-    localStorage.setItem(LOCAL_STORAGE_SESSION_KEY, JSON.stringify(user));
-    const cookieOptions = "path=/; max-age=86400; SameSite=Lax";
-    document.cookie = `lume_auth_session=${encodeURIComponent(JSON.stringify(user))}; ${cookieOptions}`;
-    document.cookie = `lume_user_role=${user.role}; ${cookieOptions}`;
-    document.cookie = `lume_superadmin_session=${encodeURIComponent(user.email)}; ${cookieOptions}`;
-  }
-}
-
 function storeLocalOrganization(newOrg: Organization) {
   if (typeof window !== "undefined") {
     const existing = getStoredOrganizations();
-    const filtered = existing.filter((o) => o.id !== newOrg.id && o.email !== newOrg.email);
+    const filtered = existing.filter(
+      (o) => o.id !== newOrg.id && o.email !== newOrg.email
+    );
     const updated = [newOrg, ...filtered];
     localStorage.setItem(LOCAL_STORAGE_ORGS_KEY, JSON.stringify(updated));
   }
 }
 
 export async function listOrganizations(): Promise<Organization[]> {
-  // 1. Fetch real organizations directly from Supabase via server API (uses Service Role client)
   const res = await fetch("/api/organizations", { cache: "no-store" });
   const json = await res.json().catch(() => null);
 

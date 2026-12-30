@@ -84,7 +84,7 @@ export default function EmployeeProfilePage() {
       try {
         const user = await getCurrentUser();
         if (!user) {
-          router.replace("/superadmin/login");
+          router.replace("/login");
           return;
         }
         setCurrentUser(user);

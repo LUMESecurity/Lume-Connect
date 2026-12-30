@@ -31,7 +31,7 @@ export function OrganizationHeader({ user, presenceStatus = "available" }: Organ
 
   const handleLogout = async () => {
     await logoutUser();
-    router.push("/superadmin/login");
+    router.push("/login");
     router.refresh();
   };
 

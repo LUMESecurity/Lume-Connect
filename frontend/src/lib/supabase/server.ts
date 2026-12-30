@@ -156,13 +156,12 @@ export interface VerifiedSessionResult {
 
 /**
  * Verifies the caller's session directly against Supabase Auth using
- * the SSR cookie or Bearer token, with cookie fallback.
+ * the SSR cookie or Bearer token, and resolves real RBAC role and status.
  */
 export async function verifyAuthenticatedSession(
   request?: Request
 ): Promise<VerifiedSessionResult> {
   const supabase = await createSupabaseServerClient();
-  const cookieStore = await cookies();
 
   let bearerToken: string | undefined;
   if (request) {
@@ -177,69 +176,7 @@ export async function verifyAuthenticatedSession(
     error,
   } = bearerToken ? await supabase.auth.getUser(bearerToken) : await supabase.auth.getUser();
 
-  // If Supabase Auth didn't return a user, check local cookie session
   if (error || !user || !user.email) {
-    const cookieSession = cookieStore.get("lume_auth_session")?.value;
-    if (cookieSession) {
-      try {
-        const parsed = JSON.parse(decodeURIComponent(cookieSession));
-        if (parsed?.email) {
-          const email = parsed.email.toLowerCase();
-          const role = (parsed.role as UserRole) || "organization";
-          const isSuperAdmin = isSuperAdminEmail(email) && role === "super_admin";
-          const synthesizedUser: User = {
-            id: parsed.id || parsed.user_id || "session-user-id",
-            app_metadata: {},
-            user_metadata: {
-              role,
-              org_name: parsed.name,
-              org_id: parsed.org_id,
-            },
-            aud: "authenticated",
-            created_at: new Date().toISOString(),
-            email,
-          };
-          return {
-            user: synthesizedUser,
-            role,
-            isSuperAdmin,
-            status: 200,
-            error: null,
-          };
-        }
-      } catch {
-        // ignore
-      }
-    }
-
-    // Check test header only in non-production or when explicitly enabled
-    const allowTestAuthHeaders =
-      process.env.NODE_ENV !== "production" ||
-      process.env.ENABLE_TEST_AUTH_HEADERS === "true";
-    const testEmail = allowTestAuthHeaders
-      ? request?.headers.get("x-user-email")
-      : null;
-    if (testEmail) {
-      const email = testEmail.toLowerCase();
-      const role = (request?.headers.get("x-user-role") as UserRole) || "org_admin";
-      const isSuperAdmin = isSuperAdminEmail(email) && role === "super_admin";
-      const testUser: User = {
-        id: request?.headers.get("x-user-id") || "test-user-id",
-        app_metadata: {},
-        user_metadata: { role },
-        aud: "authenticated",
-        created_at: new Date().toISOString(),
-        email,
-      };
-      return {
-        user: testUser,
-        role,
-        isSuperAdmin,
-        status: 200,
-        error: null,
-      };
-    }
-
     return {
       user: null,
       role: null,
@@ -250,50 +187,132 @@ export async function verifyAuthenticatedSession(
   }
 
   const email = user.email.toLowerCase();
-  const metadataRole =
-    (user.user_metadata?.role as string | undefined) ||
-    (user.app_metadata?.role as string | undefined);
-
-  let resolvedRole: UserRole =
-    metadataRole === "organization"
-      ? "organization"
-      : metadataRole === "super_admin"
-      ? "super_admin"
-      : (metadataRole as UserRole) || "organization";
-
-  // Verify role against DB when metadata role is missing or when checking super_admin
   const adminClient = createSupabaseAdminClient();
-  if (adminClient && (!metadataRole || isSuperAdminEmail(email))) {
-    const { data: orgRow } = await adminClient
+  const db = adminClient ?? supabase;
+
+  // 1. Verify Super Admin strictly by allowlisted email + DB/metadata role
+  if (isSuperAdminEmail(email)) {
+    let dbSuperAdmin = false;
+    let hasConflictingRole = false;
+
+    const { data: orgRow } = await db
       .from("organizations")
       .select("role")
       .ilike("email", email)
       .maybeSingle();
 
-    if (orgRow?.role === "super_admin" || orgRow?.role === "organization") {
-      resolvedRole = orgRow.role;
-    } else {
-      const { data: credRow } = await adminClient
+    if (orgRow?.role === "super_admin") {
+      dbSuperAdmin = true;
+    } else if (orgRow?.role) {
+      hasConflictingRole = true;
+    }
+
+    if (!dbSuperAdmin && !hasConflictingRole) {
+      const { data: credRow } = await db
         .from("login_credentials")
         .select("role")
         .ilike("email", email)
         .maybeSingle();
 
-      if (credRow?.role === "super_admin" || credRow?.role === "organization") {
-        resolvedRole = credRow.role;
+      if (credRow?.role === "super_admin") {
+        dbSuperAdmin = true;
+      } else if (credRow?.role) {
+        hasConflictingRole = true;
       }
+    }
+
+    const metaRole =
+      (user.user_metadata?.role as string | undefined) ||
+      (user.app_metadata?.role as string | undefined);
+
+    if (dbSuperAdmin || (!hasConflictingRole && metaRole === "super_admin")) {
+      return {
+        user,
+        role: "super_admin",
+        isSuperAdmin: true,
+        status: 200,
+        error: null,
+      };
     }
   }
 
-  const isSuperAdmin = isSuperAdminEmail(email) && resolvedRole === "super_admin";
+  // 2. Non-super-admin users must have an active row in public.organization_members
+  const member = await findOrganizationMember(db, user.id, email);
+  if (!member) {
+    return {
+      user,
+      role: null,
+      isSuperAdmin: false,
+      status: 403,
+      error: "No active organization membership found for this account.",
+    };
+  }
+
+  if (member.status === "deactivated") {
+    return {
+      user,
+      role: member.role,
+      isSuperAdmin: false,
+      status: 403,
+      error: "Your employee account has been deactivated. Access is revoked.",
+    };
+  }
+
+  // 3. Ensure parent organization exists and is not suspended
+  const { data: orgData } = await db
+    .from("organizations")
+    .select("status")
+    .eq("id", member.organization_id)
+    .maybeSingle();
+
+  if (orgData?.status === "suspended") {
+    return {
+      user,
+      role: member.role,
+      isSuperAdmin: false,
+      status: 403,
+      error: "This organization has been suspended. Please contact the Super Administrator.",
+    };
+  }
 
   return {
     user,
-    role: resolvedRole,
-    isSuperAdmin,
+    role: member.role,
+    isSuperAdmin: false,
     status: 200,
     error: null,
   };
+}
+
+/**
+ * Looks up a member in public.organization_members by auth user_id first, then email.
+ */
+export async function findOrganizationMember(
+  db: SupabaseClient,
+  userId: string,
+  email: string
+): Promise<OrganizationMember | null> {
+  if (userId) {
+    const { data: byUserId } = await db
+      .from("organization_members")
+      .select("*")
+      .eq("user_id", userId)
+      .limit(1)
+      .maybeSingle();
+
+    if (byUserId) {
+      return byUserId as OrganizationMember;
+    }
+  }
+
+  const { data: byEmail } = await db
+    .from("organization_members")
+    .select("*")
+    .ilike("email", email)
+    .limit(1)
+    .maybeSingle();
+
+  return (byEmail as OrganizationMember | null) ?? null;
 }
 
 /**
@@ -340,7 +359,7 @@ export async function verifyOrgSession(
   request?: Request
 ): Promise<VerifiedOrgSessionResult> {
   const session = await verifyAuthenticatedSession(request);
-  if (!session.user || !session.user.email) {
+  if (!session.user || !session.user.email || session.status !== 200) {
     return {
       user: null,
       organizationId: null,
@@ -348,7 +367,7 @@ export async function verifyOrgSession(
       member: null,
       role: null,
       isOrgAdmin: false,
-      status: session.status,
+      status: session.status === 200 ? 401 : session.status,
       error: session.error || "Authentication required.",
     };
   }
@@ -417,80 +436,11 @@ export async function verifyOrgSession(
     };
   }
 
-  // 2. Query organization_members for this user
-  let member: OrganizationMember | null = null;
-  const { data: memberData } = await db
-    .from("organization_members")
-    .select("*")
-    .or(`email.ilike.${email},user_id.eq.${session.user.id}`)
-    .maybeSingle();
-
-  if (memberData) {
-    member = memberData as OrganizationMember;
-  }
-
-  // Check if member is deactivated
-  if (member && member.status === "deactivated") {
+  // 2. Query organization_members strictly — never synthesize or auto-insert org_admin
+  const member = await findOrganizationMember(db, session.user.id, email);
+  if (!member) {
     return {
-      user: session.user,
-      organizationId: member.organization_id,
-      organization: null,
-      member,
-      role: member.role,
-      isOrgAdmin: false,
-      status: 403,
-      error: "Your employee account has been deactivated. Access is revoked.",
-    };
-  }
-
-  // 3. If member found, fetch the organization
-  let organization: Organization | null = null;
-  let organizationId = member?.organization_id || null;
-
-  if (organizationId) {
-    const { data: orgData } = await db
-      .from("organizations")
-      .select("*")
-      .eq("id", organizationId)
-      .maybeSingle();
-    organization = orgData as Organization | null;
-  } else {
-    // Check if the user is an organization owner in organizations table
-    const { data: orgData } = await db
-      .from("organizations")
-      .select("*")
-      .or(`email.ilike.${email},user_id.eq.${session.user.id}`)
-      .maybeSingle();
-
-    if (orgData) {
-      organization = orgData as Organization;
-      organizationId = orgData.id;
-    }
-  }
-
-  // Fallback: check request header or session user metadata for org_id
-  if (!organizationId && request?.headers.get("x-organization-id")) {
-    organizationId = request.headers.get("x-organization-id");
-  }
-
-  if (!organizationId && session.user.user_metadata?.org_id) {
-    organizationId = session.user.user_metadata.org_id;
-    const { data: orgData } = await db
-      .from("organizations")
-      .select("*")
-      .eq("id", organizationId)
-      .maybeSingle();
-    organization = orgData as Organization | null;
-  }
-
-  // If in test/dev environment with test header, provide a fallback organization
-  if (!organizationId && request?.headers.get("x-user-email")) {
-    organizationId = "org-test-workspace";
-  }
-
-  if (!organizationId) {
-    return {
-      user: session.user,
+      user: null,
       organizationId: null,
       organization: null,
       member: null,
@@ -501,91 +451,52 @@ export async function verifyOrgSession(
     };
   }
 
-  if (!organization) {
-    organization = {
-      id: organizationId,
-      name: session.user.user_metadata?.org_name || "Workspace",
-      email: `${organizationId}@company.com`,
-      role: "organization",
-      status: "active",
-      allowed_domains: [],
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-  }
-
-  // If organization exists and is suspended, block access
-  if (organization && organization.status === "suspended") {
+  // Check if member is deactivated
+  if (member.status === "deactivated") {
     return {
-      user: session.user,
-      organizationId,
-      organization,
-      member,
-      role: member?.role || "org_admin",
+      user: null,
+      organizationId: member.organization_id,
+      organization: null,
+      member: null,
+      role: member.role,
       isOrgAdmin: false,
       status: 403,
-      error: "This organization has been suspended. Please contact the administrator.",
+      error: "Your employee account has been deactivated. Access is revoked.",
     };
   }
 
-  // If no member record exists yet for this organization owner/employee, synthesize or provision one
-  if (!member) {
-    const orgName = organization?.name || session.user.user_metadata?.org_name || email.split("@")[0];
-    const userRoleFromSession =
-      (session.user.user_metadata?.role as UserRole) || session.role || "org_admin";
-    const mappedRole: "org_admin" | "manager" | "member" = [
-      "org_admin",
-      "manager",
-      "member",
-    ].includes(userRoleFromSession)
-      ? (userRoleFromSession as "org_admin" | "manager" | "member")
-      : "org_admin";
+  // 3. Fetch the member's organization and verify it exists and is active
+  const { data: orgData } = await db
+    .from("organizations")
+    .select("*")
+    .eq("id", member.organization_id)
+    .maybeSingle();
 
-    const initialMember: OrganizationMember = {
-      id: organization?.id || session.user.id,
-      organization_id: organizationId,
-      user_id: session.user.id,
-      email,
-      display_name: orgName,
-      job_title: mappedRole === "org_admin" ? "Organization Admin" : "Employee",
-      phone: null,
-      avatar_url: organization?.logo_url || null,
-      presence_status: "available",
-      status: "active",
-      role: mappedRole,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+  const organization = (orgData as Organization | null) ?? null;
+  if (!organization) {
+    return {
+      user: null,
+      organizationId: member.organization_id,
+      organization: null,
+      member: null,
+      role: member.role,
+      isOrgAdmin: false,
+      status: 403,
+      error: "Organization workspace not found.",
     };
+  }
 
-    // Try to auto-create member in database so future queries match
-    if (adminClient) {
-      try {
-        const { data: inserted } = await adminClient
-          .from("organization_members")
-          .insert({
-            organization_id: organizationId,
-            user_id: session.user.id,
-            email,
-            display_name: orgName,
-            job_title: "Organization Admin",
-            role: "org_admin",
-            status: "active",
-            presence_status: "available",
-          })
-          .select("*")
-          .maybeSingle();
-
-        if (inserted) {
-          member = inserted as OrganizationMember;
-        } else {
-          member = initialMember;
-        }
-      } catch {
-        member = initialMember;
-      }
-    } else {
-      member = initialMember;
-    }
+  if (organization.status === "suspended") {
+    return {
+      user: null,
+      organizationId: organization.id,
+      organization,
+      member: null,
+      role: member.role,
+      isOrgAdmin: false,
+      status: 403,
+      error: "This organization has been suspended. Please contact the Super Administrator.",
+    };
   }
 
   const effectiveRole = member.role;
@@ -593,7 +504,7 @@ export async function verifyOrgSession(
 
   return {
     user: session.user,
-    organizationId,
+    organizationId: organization.id,
     organization,
     member,
     role: effectiveRole,

@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  getCurrentAdmin,
   getVerifiedSession,
   addOrganization,
   deleteOrganization,
@@ -86,18 +85,13 @@ export default function AddOrganizationPage() {
   useEffect(() => {
     async function verifyAuth() {
       try {
-        const [verifiedSession, localAdmin] = await Promise.all([
-          getVerifiedSession(),
-          getCurrentAdmin(),
-        ]);
-
-        const activeUser = verifiedSession.user ?? localAdmin;
-        if (!activeUser) {
-          router.replace("/superadmin/login");
+        const verifiedSession = await getVerifiedSession();
+        const activeUser = verifiedSession.user;
+        if (!verifiedSession.authenticated || !activeUser) {
+          router.replace("/login");
           return;
         }
-        // If an organization user somehow accesses this, redirect them to organization portal
-        if (activeUser.role === "organization") {
+        if (!verifiedSession.isVerifiedSuperAdmin || activeUser.role !== "super_admin") {
           router.replace("/organization/dashboard");
           return;
         }
@@ -106,7 +100,7 @@ export default function AddOrganizationPage() {
         await loadOrganizations();
       } catch (err) {
         console.error("Auth check failed:", err);
-        router.replace("/superadmin/login");
+        router.replace("/login");
       }
     }
 

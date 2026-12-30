@@ -140,7 +140,7 @@ export default function WorkspaceSettingsPage() {
       try {
         const user = await getCurrentUser();
         if (!user) {
-          router.replace("/superadmin/login");
+          router.replace("/login");
           return;
         }
         setCurrentUser(user);
